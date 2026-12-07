@@ -88,13 +88,20 @@ func stateFilePath() string {
 }
 
 func loadAgentState() *agentState {
+	return loadAgentStateFrom(stateFilePath())
+}
+
+// loadAgentStateFrom reads a state file by explicit path. The root updater runs
+// outside the daemon's unit, so it cannot rely on STATE_DIRECTORY being set and
+// needs to name the daemon's file directly.
+func loadAgentStateFrom(path string) *agentState {
 	state := &agentState{LastSyncHashes: map[string]string{}, LastSaveSyncHashes: map[string]string{}, LastWorkspaceHashes: map[string]string{}}
-	data, err := os.ReadFile(stateFilePath())
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return state
 	}
 	if err := json.Unmarshal(data, state); err != nil {
-		log.Printf("discarding corrupt agent state %s: %v", stateFilePath(), err)
+		log.Printf("discarding corrupt agent state %s: %v", path, err)
 		return &agentState{LastSyncHashes: map[string]string{}, LastSaveSyncHashes: map[string]string{}, LastWorkspaceHashes: map[string]string{}}
 	}
 	if state.LastSyncHashes == nil {
@@ -107,6 +114,27 @@ func loadAgentState() *agentState {
 		state.LastWorkspaceHashes = map[string]string{}
 	}
 	return state
+}
+
+// persistCredentials keeps a durable copy of the device credential in the agent
+// state.
+//
+// The unit and the token file it names were the only copies. When a unit was
+// lost (the installer once deleted the unit after a successful install) or a
+// token file was never provisioned, the credential was gone: systemd could not
+// start the agent after a reboot, and the root updater could not rebuild the
+// unit because it had no device id or token. StateDirectory is the one path the
+// daemon and the updater can both reach, so the copy lives there.
+func persistCredentials(state *agentState, deviceID, deviceToken string) {
+	if state == nil || deviceID == "" || deviceToken == "" {
+		return
+	}
+	if state.DeviceID == deviceID && state.DeviceToken == deviceToken {
+		return
+	}
+	state.DeviceID = deviceID
+	state.DeviceToken = deviceToken
+	saveAgentState(state)
 }
 
 func pruneSyncHashes(st *agentState, keep map[string]bool) {
@@ -791,6 +819,11 @@ func cmdDaemon(args []string) {
 	if strings.TrimSpace(*deviceID) == "" || strings.TrimSpace(*deviceToken) == "" {
 		log.Fatal("device-id and device-token are required (or use reconnect via fingerprint)")
 	}
+
+	// The unit or the token file it names is the usual credential source. Keep
+	// a copy in the state file so a lost unit or token file can be repaired by
+	// the root updater instead of leaving the device dark until a reinstall.
+	persistCredentials(state, strings.TrimSpace(*deviceID), strings.TrimSpace(*deviceToken))
 
 	// Save fingerprint as metadata only; it is not a recovery credential.
 	if state.HardwareFingerprint == "" && hwID.Fingerprint != "" {
@@ -2157,6 +2190,12 @@ func sendTelemetry(serverURL, deviceID, deviceToken string, stats telemetryStats
 	}
 	defer resp.Body.Close()
 	io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode == http.StatusUnauthorized {
+		// A 401 is not transient: the server no longer recognises this device's
+		// token. Retrying forever at the backoff ceiling is what left agents
+		// silently dark for weeks; say what the operator has to do.
+		return fmt.Errorf("telemetry: the server rejected this device's token (401). The device record may have been removed; reinstall the agent to enroll again")
+	}
 	if resp.StatusCode >= 400 {
 		respBody, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("telemetry returned %d: %s", resp.StatusCode, string(respBody))

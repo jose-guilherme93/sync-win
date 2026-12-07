@@ -5,4 +5,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+# Read the daemon's StateDirectory so a device whose unit was lost can recover
+# its device id and token instead of depending on the unit it is trying to
+# rebuild.
+StateDirectory=sync-win
 ExecStart={{AGENT_BINARY}} update --server {{SERVER_URL}} --service {{SERVICE_NAME}}{{USER_FLAG}} --device-id {{DEVICE_ID}} --device-token-file /etc/sync-win/device-token
