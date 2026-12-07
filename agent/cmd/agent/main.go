@@ -2191,7 +2191,7 @@ func sendTelemetry(serverURL, deviceID, deviceToken string, stats telemetryStats
 	defer resp.Body.Close()
 	io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode == http.StatusUnauthorized {
-		// A 401 is not transient: the server no longer recognises this device's
+		// A 401 is not transient: the server no longer recognizes this device's
 		// token. Retrying forever at the backoff ceiling is what left agents
 		// silently dark for weeks; say what the operator has to do.
 		return fmt.Errorf("telemetry: the server rejected this device's token (401). The device record may have been removed; reinstall the agent to enroll again")
