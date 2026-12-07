@@ -124,7 +124,9 @@ func Parse(content string, limit int) []Release {
 				section = &Section{Title: "Changes"}
 			}
 			item := cleanItem(match[1])
-			if item != "" {
+			// Release-please can list the same subject twice when a merge
+			// commit carries it too. The note is one change, not two.
+			if item != "" && !containsItem(section.Items, item) {
 				section.Items = append(section.Items, item)
 			}
 			continue
@@ -170,6 +172,15 @@ func cleanItem(item string) string {
 	item = commitSuffix.ReplaceAllString(item, "")
 	item = clean(item)
 	return item
+}
+
+func containsItem(items []string, want string) bool {
+	for _, item := range items {
+		if item == want {
+			return true
+		}
+	}
+	return false
 }
 
 func clean(value string) string {
