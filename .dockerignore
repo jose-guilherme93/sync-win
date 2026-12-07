@@ -31,6 +31,9 @@ tmp/
 
 # Documentation
 *.md
+# The release-notes endpoint reads this from the image, so it must stay in the
+# build context despite the blanket markdown exclusion above.
+!CHANGELOG.md
 LICENSE
 
 # Tests
