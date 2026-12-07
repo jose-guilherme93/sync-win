@@ -164,7 +164,7 @@ trap rollback EXIT
 
 # Variables the detached run must inherit, because they are the operator's
 # choices rather than this script's defaults.
-SYNCWIN_DETACH_PASSTHROUGH="SYNCWIN_SERVER SYNCWIN_TOKEN SYNCWIN_AUTO_UPDATE SYNCWIN_SSH_ON_INSTALL SYNCWIN_INSTALL_LYNIS SUDO_USER"
+SYNCWIN_DETACH_PASSTHROUGH="SYNCWIN_SERVER SYNCWIN_TOKEN SYNCWIN_USER SYNCWIN_GROUP SYNCWIN_AUTO_UPDATE SYNCWIN_SSH_ON_INSTALL SYNCWIN_LYNIS AUTO_INSTALL_DEPS SUDO_USER"
 
 # install_must_detach reports whether this run has to move behind PID 1.
 install_must_detach() {
@@ -336,6 +336,7 @@ install_lynis() {
         return 0
     fi
     info "Installing Lynis for security audits..."
+    printf '%s\n' "installing lynis"
     case "${SYNCWIN_DISTRO_ID:-}" in
         arch|manjaro|endeavouros) pacman -S --noconfirm lynis ;;
         ubuntu|debian|linuxmint|pop) apt-get update -qq && apt-get install -y -qq lynis ;;
@@ -425,7 +426,6 @@ check_dependencies() {
     # Lynis is optional, so this never aborts the install. It is what makes the
     # Security screen's audits available, so when the operator opted in we try to
     # install it here rather than only printing a hint.
-    printf '%s\n' "installing lynis"
     install_lynis
 }
 
@@ -815,6 +815,16 @@ WantedBy=multi-user.target'
 
 install_auto_update() {
     if [ "$SYNCWIN_AUTO_UPDATE" != "1" ]; then
+        # A reinstall can carry "no auto-update" while the previous install's
+        # timer and path unit are still enabled. Leaving them would keep
+        # updating the agent against the operator's choice, and every later
+        # readiness check would report a healthy updater on a device that was
+        # meant to have none. Disarm and remove them before saying it is off.
+        for unit in "$SYNCWIN_UPDATE_TIMER_NAME" "$SYNCWIN_UPDATE_PATH_NAME"; do
+            systemctl disable --now "$unit" >/dev/null 2>&1 || true
+        done
+        rm -f "$SYNCWIN_UPDATE_SERVICE_FILE" "$SYNCWIN_UPDATE_TIMER_FILE" "$SYNCWIN_UPDATE_PATH_FILE"
+        systemctl daemon-reload >/dev/null 2>&1 || true
         warn "Automatic agent updates disabled (SYNCWIN_AUTO_UPDATE=$SYNCWIN_AUTO_UPDATE)"
         return 0
     fi
@@ -1154,6 +1164,13 @@ verify_agent_readiness() {
             problems=$((problems + 1))
             warn "Could not regenerate the agent unit."
         fi
+    fi
+
+    # A device that opted out of updates has no updater units on purpose. The
+    # checks below used to run anyway and ended with "the Logs screen will not
+    # work", which was both false and alarming.
+    if [ "${SYNCWIN_AUTO_UPDATE:-1}" != "1" ]; then
+        return 0
     fi
 
     if ! systemctl is-enabled --quiet "$SYNCWIN_UPDATE_TIMER_NAME" 2>/dev/null; then
