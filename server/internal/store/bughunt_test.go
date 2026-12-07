@@ -169,18 +169,18 @@ func TestGetDownsampledRangeKeepsTheNewestRows(t *testing.T) {
 	}
 	for i := 0; i < total; i++ {
 		ts := now.Add(-time.Duration(total-1-i) * time.Minute)
-		if _, err := tx.Exec(
+		if _, execErr := tx.Exec(
 			`INSERT INTO telemetry_downsampled
 			 (device_id, timestamp, resolution, cpu_avg, cpu_min, cpu_max, mem_avg, mem_min, mem_max, net_rx_avg, net_tx_avg, temp_avg, temp_max, power_avg, sample_count)
 			 VALUES (?, ?, '1m', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)`,
 			device.ID, timeText(ts),
-		); err != nil {
+		); execErr != nil {
 			_ = tx.Rollback()
-			t.Fatal(err)
+			t.Fatal(execErr)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
+	if commitErr := tx.Commit(); commitErr != nil {
+		t.Fatal(commitErr)
 	}
 
 	points, err := st.GetDownsampledRange(device.ID, "1m", now.Add(-time.Duration(total)*time.Minute), now)
@@ -212,16 +212,16 @@ func TestGetTelemetryHistoryRawKeepsTheNewestRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < total; i++ {
-		if _, err := tx.Exec(
+		if _, execErr := tx.Exec(
 			"INSERT INTO telemetry_raw (device_id, payload, received_at) VALUES (?, '{\"cpu_usage_percent\":1}', ?)",
 			device.ID, timeText(now),
-		); err != nil {
+		); execErr != nil {
 			_ = tx.Rollback()
-			t.Fatal(err)
+			t.Fatal(execErr)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
+	if commitErr := tx.Commit(); commitErr != nil {
+		t.Fatal(commitErr)
 	}
 
 	points, err := st.GetTelemetryHistoryRaw(device.ID, now.Add(-time.Hour), now.Add(time.Hour))
@@ -248,11 +248,11 @@ func TestDuplicateFingerprintMarksTheOtherDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := st.UpdateHardwareStats(first.ID, HardwareStats{HardwareFingerprint: "fp-1"}); err != nil {
-		t.Fatal(err)
+	if _, markErr := st.UpdateHardwareStats(first.ID, HardwareStats{HardwareFingerprint: "fp-1"}); markErr != nil {
+		t.Fatal(markErr)
 	}
-	if _, err := st.UpdateHardwareStats(second.ID, HardwareStats{HardwareFingerprint: "fp-1"}); err != nil {
-		t.Fatal(err)
+	if _, markErr := st.UpdateHardwareStats(second.ID, HardwareStats{HardwareFingerprint: "fp-1"}); markErr != nil {
+		t.Fatal(markErr)
 	}
 
 	flagged, err := st.GetDevice(first.ID)
@@ -274,8 +274,8 @@ func TestSecurityAuditCreatedAtIsRFC3339(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := time.Now().UTC().Add(-time.Second)
-	if _, err := st.SaveSecurityAudit(device.ID, "owner", `{"hardening_index":70}`); err != nil {
-		t.Fatal(err)
+	if _, saveErr := st.SaveSecurityAudit(device.ID, "owner", `{"hardening_index":70}`); saveErr != nil {
+		t.Fatal(saveErr)
 	}
 	audits, err := st.GetSecurityAudits(device.ID, 5)
 	if err != nil {

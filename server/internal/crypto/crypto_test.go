@@ -86,9 +86,9 @@ func TestEncryptDecryptRoundTrip(t *testing.T) {
 				t.Fatal("Encrypt() returned an empty string")
 			}
 			if len(plaintext) >= 8 {
-				raw, err := base64.StdEncoding.DecodeString(encoded)
-				if err != nil {
-					t.Fatalf("decode: %v", err)
+				raw, decodeErr := base64.StdEncoding.DecodeString(encoded)
+				if decodeErr != nil {
+					t.Fatalf("decode: %v", decodeErr)
 				}
 				if bytes.Contains(raw, plaintext) {
 					t.Fatal("ciphertext contains the plaintext")
