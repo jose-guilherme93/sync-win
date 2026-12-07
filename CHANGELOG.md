@@ -11,6 +11,14 @@ Versions are decided by release-please: it reads the Conventional Commits on
 version, and a breaking change increases the major version. Merging that pull
 request publishes the image and creates the tag.
 
+## [0.19.2](https://github.com/jose-guilherme93/sync-win/compare/v0.19.1...v0.19.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* collapse the scoped and unscoped copy of a release note ([8c22a8b](https://github.com/jose-guilherme93/sync-win/commit/8c22a8b9c3f2a2e4516f07d51647ceb633bd9171))
+* **server:** collapse the scoped and unscoped copy of a release note ([bd87338](https://github.com/jose-guilherme93/sync-win/commit/bd87338b1a768a03edbe60669c069c368a06ea90))
+
 ## [0.19.1](https://github.com/jose-guilherme93/sync-win/compare/v0.19.0...v0.19.1) (2026-12-07)
 
 
