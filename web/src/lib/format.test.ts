@@ -127,6 +127,15 @@ describe('formatBytes', () => {
     expect(formatBytes(1536)).toBe('1.5 KB')
     expect(formatBytes(1024 ** 3)).toBe('1.0 GB')
   })
+
+  it('promotes a mantissa that rounds up to the next unit', () => {
+    // 1048575 B is 1023.999 KB; rounding the mantissa without promoting the
+    // unit printed "1024.0 KB" instead of "1.0 MB".
+    expect(formatBytes(1024 ** 2 - 1)).toBe('1.0 MB')
+    expect(formatBytes(1024 ** 3 - 1)).toBe('1.0 GB')
+    expect(formatBytes(1024 ** 4 - 1)).toBe('1.0 TB')
+    expect(formatBytes(1023.6)).toBe('1.0 KB')
+  })
 })
 
 describe('formatDuration', () => {

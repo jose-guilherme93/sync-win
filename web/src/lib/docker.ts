@@ -539,9 +539,14 @@ const LOG_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\S+\s/
 // Docker occasionally frames a record without a trailing newline, which makes
 // two timestamps land on one visual line. Split before any RFC3339 timestamp
 // that follows non-newline content.
+//
+// A timestamp only marks a record boundary when whitespace follows it, which is
+// how docker writes the prefix. Requiring that stops the split from firing on a
+// timestamp inside a JSON log body ({"time":"...", ...}), which used to inject
+// a newline into the middle of a perfectly good record.
 export function normalizeLogText(text: string): string {
   if (!text) return ''
-  return text.replace(/([^\n])(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})/g, '$1\n$2')
+  return text.replace(/([^\n])(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\S*\s)/g, '$1\n$2')
 }
 
 export function stripLogTimestamps(text: string): string {

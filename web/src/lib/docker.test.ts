@@ -378,6 +378,13 @@ describe('log helpers', () => {
     )
   })
 
+  it('leaves a timestamp inside a JSON log body alone', () => {
+    // A TTY container writes its own JSON; only a timestamp followed by
+    // whitespace is a docker record prefix.
+    const line = '2026-10-18T12:00:00.123456789Z {"time":"2026-10-18T12:00:00.5Z","level":"info","msg":"ok"}'
+    expect(normalizeLogText(line)).toBe(line)
+  })
+
   it('filters lines case-insensitively', () => {
     expect(filterLogLines(lines, 'GET')).toBe('2026-10-18T12:00:01.000000000Z GET /health 200')
     expect(filterLogLines(lines, '')).toBe(lines)

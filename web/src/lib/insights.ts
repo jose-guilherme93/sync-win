@@ -13,17 +13,18 @@ export type InsightType = 'info' | 'warn' | 'crit'
 // with every sample and is unsuitable as an identity.
 export type Insight = { key: string; text: string; type: InsightType }
 
-// Thresholds are duplicated from the meter colours on purpose: these are the
-// points at which the UI changes state, and keeping them in one list is what
-// stops the card turning amber at 75% while the alert fires at 80%.
+// Thresholds are the same ones the meters use (format.ts severityFor and
+// tempSeverity): one vocabulary is what keeps a card from turning amber while
+// no alert exists, or the reverse. The bands are warn at 75%, crit at 90%, and
+// the temperature pair matches tempSeverity.
 export const THRESHOLDS = {
-  cpuWarn: 70,
+  cpuWarn: 75,
   cpuCrit: 90,
   ramWarn: 75,
   ramCrit: 90,
   tempWarn: 70,
   tempCrit: 85,
-  diskWarn: 80,
+  diskWarn: 75,
   diskCrit: 90,
   agentCpuWarn: 5,
   batteryLow: 15
@@ -36,15 +37,15 @@ export function generateInsights(h?: HardwareStats): Insight[] {
   const mem = memoryPercent(h)
   const agentCpu = h.agent_cpu_usage || 0
 
-  if (cpu > THRESHOLDS.cpuCrit) insights.push({ key: 'cpu', text: `CPU ${cpu.toFixed(0)}%`, type: 'crit' })
-  else if (cpu > THRESHOLDS.cpuWarn) insights.push({ key: 'cpu', text: `CPU ${cpu.toFixed(0)}%`, type: 'warn' })
+  if (cpu >= THRESHOLDS.cpuCrit) insights.push({ key: 'cpu', text: `CPU ${cpu.toFixed(0)}%`, type: 'crit' })
+  else if (cpu >= THRESHOLDS.cpuWarn) insights.push({ key: 'cpu', text: `CPU ${cpu.toFixed(0)}%`, type: 'warn' })
 
-  if (mem > THRESHOLDS.ramCrit) insights.push({ key: 'memory', text: `RAM ${mem.toFixed(0)}%`, type: 'crit' })
-  else if (mem > THRESHOLDS.ramWarn) insights.push({ key: 'memory', text: `RAM ${mem.toFixed(0)}%`, type: 'warn' })
+  if (mem >= THRESHOLDS.ramCrit) insights.push({ key: 'memory', text: `RAM ${mem.toFixed(0)}%`, type: 'crit' })
+  else if (mem >= THRESHOLDS.ramWarn) insights.push({ key: 'memory', text: `RAM ${mem.toFixed(0)}%`, type: 'warn' })
 
-  if (h.cpu_temperature && h.cpu_temperature > THRESHOLDS.tempCrit) {
+  if (h.cpu_temperature && h.cpu_temperature >= THRESHOLDS.tempCrit) {
     insights.push({ key: 'cpu-temp', text: `Temp ${h.cpu_temperature.toFixed(0)}°C`, type: 'crit' })
-  } else if (h.cpu_temperature && h.cpu_temperature > THRESHOLDS.tempWarn) {
+  } else if (h.cpu_temperature && h.cpu_temperature >= THRESHOLDS.tempWarn) {
     insights.push({ key: 'cpu-temp', text: `Temp ${h.cpu_temperature.toFixed(0)}°C`, type: 'warn' })
   }
 
@@ -53,9 +54,9 @@ export function generateInsights(h?: HardwareStats): Insight[] {
   }
 
   for (const part of h.disk_partitions ?? []) {
-    if (part.used_percent > THRESHOLDS.diskCrit) {
+    if (part.used_percent >= THRESHOLDS.diskCrit) {
       insights.push({ key: `disk:${part.mount}`, text: `${part.mount} ${part.used_percent.toFixed(0)}% full`, type: 'crit' })
-    } else if (part.used_percent > THRESHOLDS.diskWarn) {
+    } else if (part.used_percent >= THRESHOLDS.diskWarn) {
       insights.push({ key: `disk:${part.mount}`, text: `${part.mount} ${part.used_percent.toFixed(0)}%`, type: 'warn' })
     }
   }
