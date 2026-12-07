@@ -217,3 +217,31 @@ func TestProcessHistorySamplerDrain(t *testing.T) {
 		t.Fatal("ring lost sample after drain")
 	}
 }
+
+// The dedupe set guards against a repeated started/exited transition, but it
+// used to keep one key per process that ever changed for the whole life of the
+// daemon: tens of thousands a day on a build host, and no cap. It must stay
+// bounded while still suppressing the immediate repeat.
+func TestSamplerBoundsEmittedIdentities(t *testing.T) {
+	s := NewProcessHistorySamplerWith(time.Minute, 2, 4, 2)
+	now := time.Unix(1000, 0)
+	s.Observe([]ProcessRow{}, now)
+
+	for i := 0; i < 2000; i++ {
+		at := now.Add(time.Duration(i) * time.Second)
+		s.Observe([]ProcessRow{{PID: 1000 + i, StartTimeUnix: int64(i), Name: "job"}}, at)
+		s.Observe([]ProcessRow{}, at.Add(500*time.Millisecond))
+	}
+
+	s.mu.Lock()
+	emitted := len(s.emitted)
+	s.mu.Unlock()
+
+	limit := 4 * s.eventCapacity
+	if limit < 64 {
+		limit = 64
+	}
+	if emitted > limit {
+		t.Fatalf("emitted identities = %d, want at most %d", emitted, limit)
+	}
+}

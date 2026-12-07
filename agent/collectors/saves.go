@@ -77,7 +77,10 @@ func DiscoverSaves(home string, cfg SaveDiscoveryConfig) ([]SaveCandidate, error
 			}
 			err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 				if walkErr != nil {
-					return walkErr
+					// One unreadable directory used to abort the whole walk,
+					// and with it every save on the machine, while the
+					// directory existed. Skip it and keep the rest.
+					return nil
 				}
 				if path != root && entry.Type()&os.ModeSymlink != 0 {
 					if entry.IsDir() {
@@ -98,7 +101,10 @@ func DiscoverSaves(home string, cfg SaveDiscoveryConfig) ([]SaveCandidate, error
 				}
 				info, err := entry.Info()
 				if err != nil {
-					return err
+					// The file vanished between readdir and stat. That is a
+					// candidate we cannot describe, not a reason to lose every
+					// other save.
+					return nil
 				}
 				candidate, ok := saveCandidate(home, path, info, include, excludedExtensions)
 				if !ok {

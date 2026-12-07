@@ -121,3 +121,43 @@ func TestDiscoverSavesCapsTotalBytes(t *testing.T) {
 		t.Fatalf("got %d candidates, want 1: %#v", len(got), got)
 	}
 }
+
+// A single unreadable directory inside a save root used to abort the walk and
+// with it the whole save sync, permanently: the device uploaded nothing while
+// that directory existed. The readable saves must still be discovered.
+func TestDiscoverSavesSkipsUnreadableDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores a 0000 directory")
+	}
+	home := t.TempDir()
+	docs := filepath.Join(home, "Documents")
+	locked := filepath.Join(docs, "LockedGame")
+	if err := os.MkdirAll(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	save := filepath.Join(docs, "Game", "slot.sav")
+	if err := os.MkdirAll(filepath.Dir(save), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(save, []byte("save"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+
+	got, err := DiscoverSaves(home, SaveDiscoveryConfig{
+		Roots:             []string{docs},
+		IncludeExtensions: []string{".sav"},
+		MaxFileBytes:      1024,
+		MaxTotalBytes:     4096,
+		MaxDepth:          4,
+	})
+	if err != nil {
+		t.Fatalf("one unreadable directory aborted discovery: %v", err)
+	}
+	if len(got) != 1 || got[0].RelativePath != "Documents/Game/slot.sav" {
+		t.Fatalf("candidates = %#v, want the readable save", got)
+	}
+}
