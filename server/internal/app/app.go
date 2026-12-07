@@ -215,6 +215,7 @@ func Run() error {
 	mux.HandleFunc("/api/auth/logout", server.handleAuthLogout)
 	mux.HandleFunc("/api/sync-config", server.handleSyncConfig)
 	mux.HandleFunc("/api/agent/version", server.handleAgentVersion)
+	mux.HandleFunc("/api/release-notes", server.handleReleaseNotes)
 	mux.HandleFunc("/api/devices", server.handleDevices)
 	mux.HandleFunc("/api/agents/usage", server.handleAgentUsage)
 	mux.HandleFunc("/api/devices/", server.handleDeviceDetail)

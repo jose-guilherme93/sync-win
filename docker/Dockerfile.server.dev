@@ -48,6 +48,9 @@ RUN go mod download
 COPY --from=agent-build /out/sync-win-agent /app/sync-win-agent
 COPY --from=agent-build /out/sync-win-agent.sig /app/sync-win-agent.sig
 COPY --from=agent-build /out/agent-version.txt /app/agent-version.txt
+# The dashboard's What's new screen reads these at runtime; compose.dev mounts
+# the same files over them so a pull is visible without rebuilding the image.
+COPY CHANGELOG.md version.txt /app/
 COPY scripts/install.sh /app/install.sh
 COPY server/sync-win-agent.service /app/sync-win-agent.service
 COPY server/sync-win-agent-update.service /app/sync-win-agent-update.service

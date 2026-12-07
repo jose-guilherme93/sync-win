@@ -93,6 +93,10 @@ COPY --from=build --chown=syncwin:syncwin /out/sync-win-agent /app/sync-win-agen
 COPY --from=build --chown=syncwin:syncwin /out/sync-win-agent.sig /app/sync-win-agent.sig
 COPY --from=build --chown=syncwin:syncwin /out/agent-version.txt /app/agent-version.txt
 COPY --from=web --chown=syncwin:syncwin /src/dist /app/web
+# Release notes and version are read at runtime by GET /api/release-notes.
+# CHANGELOG.md is the single source: release-please writes it before this image
+# is built, and the same section is the GitHub release body.
+COPY --chown=syncwin:syncwin CHANGELOG.md version.txt /app/
 COPY --chown=syncwin:syncwin scripts/install.sh /app/install.sh
 COPY --chown=syncwin:syncwin server/sync-win-agent.service /app/sync-win-agent.service
 COPY --chown=syncwin:syncwin server/sync-win-agent-update.service /app/sync-win-agent-update.service
