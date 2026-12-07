@@ -3,6 +3,7 @@ package collectors
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -232,5 +233,55 @@ func TestMergeWirelessWithoutToolStillReportsTheRadio(t *testing.T) {
 	}
 	if links[0].SignalDBM != 0 {
 		t.Errorf("signal = %d, want 0 (not reported)", links[0].SignalDBM)
+	}
+}
+
+// /proc/net/ipv6_route is hexadecimal in every column, metric included. Read as
+// decimal, 00000400 became 400 instead of 1024, and a metric containing a-f
+// became 0 because the parse error was discarded.
+func TestReadIPv6DefaultRouteParsesHexMetric(t *testing.T) {
+	path := writeNetworkFixture(t, "ipv6_route",
+		"00000000000000000000000000000000 00 00000000000000000000000000000000 00 00000000000000000000000000000000 00000400 00000001 00000000 00000001 eth0\n")
+	routes := readIPv6DefaultRoute(path)
+	if len(routes) != 1 {
+		t.Fatalf("routes = %#v, want one default route", routes)
+	}
+	if routes[0].Metric != 1024 {
+		t.Fatalf("metric = %d, want 1024 (0x400)", routes[0].Metric)
+	}
+	if routes[0].Interface != "eth0" || routes[0].Family != "inet6" {
+		t.Fatalf("route = %+v, want eth0/inet6", routes[0])
+	}
+}
+
+// The route list is capped, and the default route used to sit at the end of an
+// unordered list: a host with many pushed VPN routes reported no default
+// gateway at all. Default routes must come first and survive any cap.
+func TestDefaultRoutesSurviveTheCap(t *testing.T) {
+	routes := make([]NetworkRoute, 0, 40)
+	for i := 0; i < 39; i++ {
+		routes = append(routes, NetworkRoute{
+			Destination: "10." + strconv.Itoa(i) + ".0.0/16",
+			Interface:   "tun0",
+			Metric:      i,
+			Kind:        "network",
+			Family:      "inet",
+		})
+	}
+	routes = append(routes, NetworkRoute{
+		Destination: "::/0",
+		Gateway:     "fe80::1",
+		Interface:   "eth0",
+		Metric:      1024,
+		Kind:        "default",
+		Family:      "inet6",
+	})
+
+	ordered := capList(orderRoutes(dedupeRoutes(routes)), 32)
+	if len(ordered) != 32 {
+		t.Fatalf("routes = %d, want the cap of 32", len(ordered))
+	}
+	if ordered[0].Kind != "default" || ordered[0].Family != "inet6" {
+		t.Fatalf("first route = %+v, want the IPv6 default route", ordered[0])
 	}
 }

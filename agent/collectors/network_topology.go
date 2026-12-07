@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"net"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -94,13 +95,14 @@ type TopologyLimits struct {
 // read a second time.
 func CollectNetworkTopology(ifaces []NetworkInterface, limits TopologyLimits) NetworkTopology {
 	topology := NetworkTopology{}
-	topology.Routes = capList(dedupeRoutes(readRoutes()), limits.MaxRoutes)
-	topology.DNS, topology.SearchDomains = readResolvConf()
-	topology.Neighbors = capList(readNeighbors(), limits.MaxNeighbors)
-	topology.Wireless = capList(mergeWireless(readWireless(), ifaces, iwSignalDBM), limits.MaxWireless)
-	topology.Tunnels = capList(tunnelsFrom(ifaces), limits.MaxTunnels)
+	routes := orderRoutes(dedupeRoutes(readRoutes()))
 
-	for _, route := range topology.Routes {
+	// Derive the gateways from the whole table, before the cap, and order the
+	// default routes first so a cap can never hide the way out of the machine.
+	// The table was capped in read order before: with more than MaxRoutes IPv4
+	// entries, the default route and the IPv6 ones (always appended last) were
+	// truncated away and the screen claimed the host had no default gateway.
+	for _, route := range routes {
 		if route.Kind != "default" || !isUsableGateway(route.Gateway) {
 			continue
 		}
@@ -111,7 +113,26 @@ func CollectNetworkTopology(ifaces []NetworkInterface, limits TopologyLimits) Ne
 			topology.Gateways = append(topology.Gateways, route.Gateway)
 		}
 	}
+	topology.Routes = capList(routes, limits.MaxRoutes)
+	topology.DNS, topology.SearchDomains = readResolvConf()
+	topology.Neighbors = capList(readNeighbors(), limits.MaxNeighbors)
+	topology.Wireless = capList(mergeWireless(readWireless(), ifaces, iwSignalDBM), limits.MaxWireless)
+	topology.Tunnels = capList(tunnelsFrom(ifaces), limits.MaxTunnels)
 	return topology
+}
+
+// orderRoutes puts the default routes first, then the lowest metric. The cap
+// that follows must never be the reason a default route disappears.
+func orderRoutes(routes []NetworkRoute) []NetworkRoute {
+	sort.SliceStable(routes, func(i, j int) bool {
+		iDefault := routes[i].Kind == "default"
+		jDefault := routes[j].Kind == "default"
+		if iDefault != jDefault {
+			return iDefault
+		}
+		return routes[i].Metric < routes[j].Metric
+	})
+	return routes
 }
 
 // isUsableGateway reports whether a next hop can actually be used. The
@@ -246,7 +267,11 @@ func readIPv6DefaultRoute(path string) []NetworkRoute {
 			continue
 		}
 		nextHop := hexToIPv6(fields[4])
-		metric, _ := strconv.Atoi(fields[5])
+		// Every column of /proc/net/ipv6_route is hexadecimal, the metric
+		// included. Parsed as decimal, 00000400 became 400 instead of 1024,
+		// and a metric with a-f became 0 because the error was discarded.
+		metricValue, _ := strconv.ParseUint(fields[5], 16, 32)
+		metric := int(metricValue)
 		iface := fields[9]
 		routes = append(routes, NetworkRoute{
 			Destination: "::/0",

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { generateInsights, THRESHOLDS } from './insights'
+import { severityFor, tempSeverity } from './format'
 import type { HardwareStats } from './types'
 
 // Only the fields the insight logic reads matter here.
@@ -42,6 +43,29 @@ describe('generateInsights', () => {
     const warn = generateInsights(hw({ cpu_usage_percent: THRESHOLDS.cpuWarn + 1 }))[0]
     const crit = generateInsights(hw({ cpu_usage_percent: THRESHOLDS.cpuCrit + 1 }))[0]
     expect(warn.key).toBe(crit.key)
+  })
+
+  it('changes state at the same point as the meters', () => {
+    // The card and the alert must not disagree on the exact boundary: the
+    // insight used `>` while the meter used `>=`, and CPU/disk thresholds
+    // differed from the meter's 75%.
+    expect(generateInsights(hw({ cpu_usage_percent: THRESHOLDS.cpuWarn }))[0]?.type).toBe('warn')
+    expect(severityFor(THRESHOLDS.cpuWarn)).toBe('warn')
+    expect(generateInsights(hw({ cpu_temperature: THRESHOLDS.tempWarn }))[0]?.type).toBe('warn')
+    expect(tempSeverity(THRESHOLDS.tempWarn)).toBe('warn')
+    expect(
+      generateInsights(hw({
+        disk_partitions: [{
+          mount: '/',
+          device: '/dev/sda1',
+          total_bytes: 100,
+          used_bytes: THRESHOLDS.diskWarn,
+          free_bytes: 100 - THRESHOLDS.diskWarn,
+          used_percent: THRESHOLDS.diskWarn
+        }]
+      }))[0]?.type
+    ).toBe('warn')
+    expect(severityFor(THRESHOLDS.diskWarn)).toBe('warn')
   })
 
   it('keys disks and interfaces by their subject', () => {

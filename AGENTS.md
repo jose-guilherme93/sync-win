@@ -46,6 +46,7 @@ The project is built around three main components:
    - Lynis security audit: run audit, read the stored report (hardening index, warnings/suggestions/categories) and history; host posture (public listeners, pending updates, failed units)
    - fleet-wide Administration → Settings screen: the application log viewer (filter by level, category, device, time window; live tail; metadata detail) plus the log level and retention controls
    - fleet-wide Agents screen (sidebar, next to Findings): what each agent costs on its own machine — RSS and CPU as a share of that machine's capacity, a two-hour RSS line per device, the installed version against the one the server ships, and the last update outcome with its reason; the server version and signature availability head the screen
+   - fleet-wide What's new screen (sidebar, next to Reports): the running server version and the newest two releases, read from the `CHANGELOG.md` shipped in the image via `GET /api/release-notes`; release-please owns the text, and an unavailable file says so instead of showing empty history
    - notification settings and inbox with real-time SSE push
    - device notes and attachments
 
@@ -87,7 +88,7 @@ sync-win/
 │   │   ├── components/
 │   │   │   ├── shell/              # Sidebar, Topbar, DeviceList (app chrome)
 │   │   │   ├── ui/                 # Icon, StatusDot, GaugeCard, StatCard, Skeleton, ConfirmDialog…
-│   │   │   ├── screens/            # Home, DeviceOverview, CpuThermal, Memory, Sensors, Alerts, Reports, Storage, Network, Services, Security, Docker, Processes, Packages, RemoteAccess, DeviceSettings, DeviceLogs, AppSettings
+│   │   │   ├── screens/            # Home, DeviceOverview, CpuThermal, Memory, Sensors, Alerts, Reports, Storage, Network, Services, Security, Docker, Processes, Packages, RemoteAccess, DeviceSettings, DeviceLogs, AppSettings, ReleaseNotes
 │   │   │   ├── DeviceModal.svelte  # Device detail tabs; variant="page" renders inline
 │   │   │   ├── DockerTab.svelte    # Docker container list, actions, live state
 │   │   │   ├── docker/             # Container side panel, compose editor, cleanup cards

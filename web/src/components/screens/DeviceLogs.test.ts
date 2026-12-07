@@ -168,6 +168,25 @@ describe('DeviceLogs', () => {
     await vi.waitFor(() => expect(calls.some((u) => u.includes('offset=3'))).toBe(true))
   })
 
+  it('keeps offering older pages until the stored total is loaded', async () => {
+    // offset already counts the loaded rows after an append; adding the page
+    // length again hid the button with rows still on the server (total 500
+    // stopped at 400).
+    const first = Array.from({ length: 200 }, (_, i) => logLine({ id: i + 1, message: `first page ${i + 1}` }))
+    const second = Array.from({ length: 200 }, (_, i) => logLine({ id: i + 201, message: `second page ${i + 1}` }))
+    respond = (url) => {
+      const offset = Number(new URL(url, 'http://test').searchParams.get('offset') ?? '0')
+      return json(page({ entries: offset === 0 ? first : second, total: 500, offset }))
+    }
+
+    render(DeviceLogs, { props: { deviceId: 'dev-1' } })
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: /Load 200 older/i })).toBeTruthy())
+
+    await fireEvent.click(screen.getByRole('button', { name: /Load 200 older/i }))
+
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: /Load 100 older/i })).toBeTruthy())
+  })
+
   it('explains an empty store instead of showing a blank panel', async () => {
     respond = () => json(page())
     render(DeviceLogs, { props: { deviceId: 'dev-1' } })

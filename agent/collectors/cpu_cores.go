@@ -113,8 +113,15 @@ func parseCPUCores(reader io.Reader) []CoreStat {
 		if fields[0] == "cpu" {
 			continue
 		}
+		// Sum user..steal only. The kernel accounts guest time inside user
+		// (and guest_nice inside nice), so columns 9 and 10 are already part
+		// of the total and adding them counts a VM's guest time twice.
+		end := len(fields)
+		if end > 9 {
+			end = 9
+		}
 		var total uint64
-		for _, f := range fields[1:] {
+		for _, f := range fields[1:end] {
 			value, _ := strconv.ParseUint(f, 10, 64)
 			total += value
 		}

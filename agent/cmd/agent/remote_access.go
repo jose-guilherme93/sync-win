@@ -12,6 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"sync-win/agent/collectors"
 	"sync-win/agent/internal/remote"
 )
 
@@ -121,6 +122,13 @@ func runRemoteSession(deviceID, deviceToken string, msg tunnelMessage) error {
 	if user == "" {
 		return fmt.Errorf("no target user configured (run: sync-win-agent set ssh-user <name>)")
 	}
+	if !remoteUserAllowed(user) {
+		// The contract lists the accounts a remote session may use and leaves
+		// root and the system accounts out. Nothing enforced that: a request
+		// naming root reached the helper, which installed an ephemeral key in
+		// /root/.ssh and handed over a root shell.
+		return fmt.Errorf("user %q is not a login account this device offers for remote access", user)
+	}
 
 	idle := time.Duration(msg.Idle) * time.Second
 	if idle <= 0 {
@@ -140,6 +148,26 @@ func runRemoteSession(deviceID, deviceToken string, msg tunnelMessage) error {
 	}
 	log.Printf("remote session opened for %s (hosted by the helper)", user)
 	return nil
+}
+
+// remoteUserAllowed reports whether name is one of the accounts the device
+// advertises for remote access. It fails closed: an unreadable passwd file
+// leaves no account allowed.
+func remoteUserAllowed(name string) bool {
+	inventory := syncwinContract.SystemInventory
+	logins := collectors.CollectLoginUsers(inventory.Users.MinUID, syncwinContract.MaxLoginUsers())
+	return remoteUserAllowedIn(name, logins)
+}
+
+// remoteUserAllowedIn is the pure part, so the rule can be tested without the
+// host's account list.
+func remoteUserAllowedIn(name string, logins []collectors.LoginUser) bool {
+	for _, login := range logins {
+		if login.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // helperSocket is the root helper's Unix socket, the only channel the agent has

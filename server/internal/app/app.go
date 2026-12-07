@@ -215,6 +215,7 @@ func Run() error {
 	mux.HandleFunc("/api/auth/logout", server.handleAuthLogout)
 	mux.HandleFunc("/api/sync-config", server.handleSyncConfig)
 	mux.HandleFunc("/api/agent/version", server.handleAgentVersion)
+	mux.HandleFunc("/api/release-notes", server.handleReleaseNotes)
 	mux.HandleFunc("/api/devices", server.handleDevices)
 	mux.HandleFunc("/api/agents/usage", server.handleAgentUsage)
 	mux.HandleFunc("/api/devices/", server.handleDeviceDetail)
@@ -2055,13 +2056,13 @@ func (s *Server) handleTelemetryHistory(w http.ResponseWriter, r *http.Request, 
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	device, err := s.store.GetDevice(deviceID)
-	if err != nil {
-		s.writeError(w, http.StatusNotFound, errors.New("device not found"))
+	ownerID, ok := s.requireSession(w, r)
+	if !ok {
 		return
 	}
-	if device.OwnerID != s.ownerID(r) {
-		s.writeError(w, http.StatusForbidden, errors.New("not authorized"))
+	device, err := s.store.GetDevice(deviceID)
+	if err != nil || device.OwnerID != ownerID {
+		s.writeError(w, http.StatusNotFound, errors.New("device not found"))
 		return
 	}
 	limit := 120
@@ -2271,13 +2272,13 @@ func (s *Server) handleTelemetrySeries(w http.ResponseWriter, r *http.Request, d
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	device, err := s.store.GetDevice(deviceID)
-	if err != nil {
-		s.writeError(w, http.StatusNotFound, errors.New("device not found"))
+	ownerID, ok := s.requireSession(w, r)
+	if !ok {
 		return
 	}
-	if device.OwnerID != s.ownerID(r) {
-		s.writeError(w, http.StatusForbidden, errors.New("not authorized"))
+	device, err := s.store.GetDevice(deviceID)
+	if err != nil || device.OwnerID != ownerID {
+		s.writeError(w, http.StatusNotFound, errors.New("device not found"))
 		return
 	}
 
@@ -2380,13 +2381,13 @@ func (s *Server) handleDeleteDeviceTelemetry(w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	device, err := s.store.GetDevice(deviceID)
-	if err != nil {
-		s.writeError(w, http.StatusNotFound, errors.New("device not found"))
+	ownerID, ok := s.requireSession(w, r)
+	if !ok {
 		return
 	}
-	if device.OwnerID != s.ownerID(r) {
-		s.writeError(w, http.StatusForbidden, errors.New("not authorized"))
+	device, err := s.store.GetDevice(deviceID)
+	if err != nil || device.OwnerID != ownerID {
+		s.writeError(w, http.StatusNotFound, errors.New("device not found"))
 		return
 	}
 	if err := s.store.CleanupDeviceTelemetry(deviceID); err != nil {
@@ -2634,6 +2635,15 @@ mv -f "$agent_tmp" "$TARGET_HOME/.local/bin/sync-win-agent"
 
 step "3/5" "Creating systemd user service (sync-win-agent.service)"
 mkdir -p "$TARGET_HOME/.config/systemd/user"
+TOKEN_DIR="$TARGET_HOME/.config/sync-win"
+TOKEN_FILE="$TOKEN_DIR/device-token"
+mkdir -p "$TOKEN_DIR"
+chmod 700 "$TOKEN_DIR"
+# The unit used to carry the device token in ExecStart and was therefore
+# world-readable under a 022 umask. Keep the credential in a 0600 file and
+# point the agent at it, the way the root installer does.
+( umask 077 && printf '%%s\n' "$DEVICE_TOKEN" > "$TOKEN_FILE" )
+chmod 600 "$TOKEN_FILE"
 cat > "$TARGET_HOME/.config/systemd/user/sync-win-agent.service" <<UNIT
 [Unit]
 Description=SyncWin agent
@@ -2642,7 +2652,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-ExecStart=${TARGET_HOME}/.local/bin/sync-win-agent daemon --server $SERVER_URL --device-id $DEVICE_ID --device-token $DEVICE_TOKEN
+ExecStart=${TARGET_HOME}/.local/bin/sync-win-agent daemon --server $SERVER_URL --device-id $DEVICE_ID --device-token-file $TOKEN_FILE
 Restart=always
 RestartSec=15
 

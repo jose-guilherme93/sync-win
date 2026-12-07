@@ -59,3 +59,23 @@ func TestPerCoreUsageCountsIowaitAsIdle(t *testing.T) {
 		t.Fatalf("cpu0 = %.1f%%, want ~50", percents[0])
 	}
 }
+
+// guest time is already inside user time (and guest_nice inside nice), so
+// summing every column counted a VM host's guest ticks twice. This line has
+// 300 of its 400 user ticks in guest: 1100 total ticks, 600 idle, 45.5% busy.
+func TestPerCoreTotalDoesNotCountGuestTwice(t *testing.T) {
+	cores := parseCPUCores(strings.NewReader("cpu0 400 0 100 600 0 0 0 0 300 0\n"))
+	if len(cores) != 1 {
+		t.Fatalf("cores = %d, want 1", len(cores))
+	}
+	if cores[0].Total != 1100 {
+		t.Fatalf("total = %d, want 1100 (guest and guest_nice excluded)", cores[0].Total)
+	}
+	if cores[0].Idle != 600 {
+		t.Fatalf("idle = %d, want 600", cores[0].Idle)
+	}
+	_, percents := busiestSince([]CoreStat{{}}, cores)
+	if percents[0] < 45.4 || percents[0] > 45.6 {
+		t.Fatalf("cpu0 = %.2f%%, want ~45.5 (not 57.1 with guest counted twice)", percents[0])
+	}
+}

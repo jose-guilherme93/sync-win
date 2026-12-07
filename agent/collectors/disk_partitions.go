@@ -81,14 +81,7 @@ func CollectDiskPartitions() []DiskPartition {
 			continue
 		}
 
-		totalBytes := stat.Blocks * uint64(stat.Bsize)
-		freeBytes := stat.Bavail * uint64(stat.Bsize)
-		reservedBytes := (stat.Bfree - stat.Bavail) * uint64(stat.Bsize)
-		usedBytes := totalBytes - freeBytes
-		var usedPercent float64
-		if totalBytes > 0 {
-			usedPercent = float64(usedBytes) * 100 / float64(totalBytes)
-		}
+		totalBytes, usedBytes, freeBytes, availBytes, reservedBytes, usedPercent := partitionUsage(stat)
 
 		// Inode exhaustion fills a filesystem that still has free blocks, which
 		// is common under /var and invisible in a bytes-only view.
@@ -110,7 +103,7 @@ func CollectDiskPartitions() []DiskPartition {
 			TotalBytes:    totalBytes,
 			UsedBytes:     usedBytes,
 			FreeBytes:     freeBytes,
-			AvailBytes:    freeBytes,
+			AvailBytes:    availBytes,
 			ReservedBytes: reservedBytes,
 			UsedPercent:   usedPercent,
 			InodesTotal:   inodesTotal,
@@ -147,6 +140,30 @@ func CollectDiskPartitions() []DiskPartition {
 	}
 
 	return deduped
+}
+
+// partitionUsage turns statfs into the numbers the dashboard shows.
+//
+// Bfree is every block the filesystem considers free; Bavail is the part an
+// unprivileged process may still allocate. The difference is the reserved
+// share ext4 keeps for root. Using Bavail as "free" made used_percent count
+// the reserved blocks as used while also reporting them separately, so a
+// stock ext4 showed a 5% higher full share than df and alerts fired early.
+func partitionUsage(stat syscall.Statfs_t) (total, used, free, avail, reserved uint64, usedPercent float64) {
+	blockSize := uint64(stat.Bsize)
+	total = stat.Blocks * blockSize
+	free = stat.Bfree * blockSize
+	avail = stat.Bavail * blockSize
+	if stat.Bfree > stat.Bavail {
+		reserved = (stat.Bfree - stat.Bavail) * blockSize
+	}
+	if free <= total {
+		used = total - free
+	}
+	if total > 0 {
+		usedPercent = float64(used) * 100 / float64(total)
+	}
+	return total, used, free, avail, reserved, usedPercent
 }
 
 // FormatDiskBytes formats bytes to human-readable string.

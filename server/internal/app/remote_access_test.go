@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,6 +23,63 @@ func TestRemoteAccessFlagFailsClosed(t *testing.T) {
 	s.handleRemoteAccessRequest(rec, req, "dev-1")
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("disabled remote access returned %d, want 503", rec.Code)
+	}
+}
+
+// A half-open control link reports the device as connected and makes every
+// session request wait out the inbound TTL. The server now pings the link; a
+// client that processes no frames never answers, and the link must be dropped.
+func TestAgentTunnelPingDetectsADeadLink(t *testing.T) {
+	oldInterval, oldTimeout := tunnelPingInterval, tunnelPingTimeout
+	tunnelPingInterval, tunnelPingTimeout = 50*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() {
+		tunnelPingInterval, tunnelPingTimeout = oldInterval, oldTimeout
+	})
+
+	s := newTestServer(t)
+	s.flags.EnableRemoteAccess = true
+	user, err := s.store.CreateUser("dead-link@example.com", "correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, err := s.store.RegisterDevice("dead-link-host", user.ID, user.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/devices/", s.handleDeviceDetail)
+	handler := securityHeadersMiddleware(corsMiddleware(csrfMiddleware(
+		logging.HTTPMiddleware(s.log, gzipMiddleware(limitBody(mux))))))
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+	wsBase := "ws" + strings.TrimPrefix(ts.URL, "http")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Dial and never read: control frames are only processed by a reader, so
+	// this is a link that never answers a ping.
+	deadLink, _, err := websocket.Dial(ctx, wsBase+"/api/devices/"+device.ID+"/tunnel?device_token="+device.DeviceToken, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer deadLink.Close(websocket.StatusNormalClosure, "")
+
+	deadline := time.Now().Add(2 * time.Second)
+	for !s.tunnelHub.AgentConnected(device.ID) {
+		if time.Now().After(deadline) {
+			t.Fatal("the agent never registered")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	deadline = time.Now().Add(3 * time.Second)
+	for s.tunnelHub.AgentConnected(device.ID) {
+		if time.Now().After(deadline) {
+			t.Fatal("a link that never answers a ping is still reported connected")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -110,6 +168,11 @@ func TestRemoteAccessEndToEnd(t *testing.T) {
 					agentDone <- sessionWriteErr
 					return
 				}
+				// Echo once, then end the shell. A finished session must close
+				// the browser's terminal, not leave it looking connected.
+				_ = sc.Close(websocket.StatusNormalClosure, "")
+				agentDone <- nil
+				return
 			}
 		}
 	}()
@@ -159,6 +222,16 @@ func TestRemoteAccessEndToEnd(t *testing.T) {
 	}
 	if string(got) != "hello" {
 		t.Fatalf("echo = %q, want %q", got, "hello")
+	}
+
+	// The agent closed the shell. The browser must learn that promptly; before
+	// the fix its read stayed parked forever and the audit row never ended.
+	closeCtx, cancelClose := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelClose()
+	if _, _, readErr := term.Read(closeCtx); readErr == nil {
+		t.Fatal("the browser terminal stayed open after the session ended")
+	} else if errors.Is(readErr, context.DeadlineExceeded) {
+		t.Fatal("the browser never received a close frame for a finished session")
 	}
 
 	// The session must be audited with the target account.
