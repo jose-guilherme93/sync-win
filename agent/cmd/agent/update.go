@@ -111,6 +111,13 @@ func cmdUpdate(args []string) error {
 		server = discoverServerURL(*service, *userSystemd)
 	}
 	if server == "" {
+		// A unit-less device has no file to read the URL from; the running
+		// daemon's own argv is the last place it exists.
+		if _, _, runningServer := credentialsFromRunningAgent(); runningServer != "" {
+			server = strings.TrimRight(runningServer, "/")
+		}
+	}
+	if server == "" {
 		return fmt.Errorf("server URL is required: pass --server or install the agent unit first")
 	}
 
@@ -138,12 +145,40 @@ func cmdUpdate(args []string) error {
 	id, token := strings.TrimSpace(*deviceID), strings.TrimSpace(*deviceToken)
 	token = resolveDeviceToken(token, *deviceTokenFile)
 	if id == "" || token == "" {
-		if state := loadAgentState(); state != nil {
+		if state := loadAgentState(); state.DeviceID != "" || state.DeviceToken != "" {
 			if id == "" {
 				id = state.DeviceID
 			}
 			if token == "" {
 				token = state.DeviceToken
+			}
+		}
+	}
+	if id == "" || token == "" {
+		// The update service is a oneshot unit: unless it declares the daemon's
+		// StateDirectory, STATE_DIRECTORY is unset here and loadAgentState reads
+		// the root home instead. The daemon's state is the durable copy, so name
+		// it explicitly.
+		if state := loadAgentStateFrom(daemonStatePath); state.DeviceID != "" || state.DeviceToken != "" {
+			if id == "" {
+				id = state.DeviceID
+			}
+			if token == "" {
+				token = state.DeviceToken
+			}
+		}
+	}
+	if id == "" || token == "" {
+		// A device whose unit is already gone can still carry a running daemon
+		// (systemd keeps the loaded definition in memory). Its argv is the only
+		// remaining copy of the credential; without this the next reboot leaves
+		// the machine with no agent and no way to rebuild it.
+		if runningID, runningToken, _ := credentialsFromRunningAgent(); runningID != "" || runningToken != "" {
+			if id == "" {
+				id = runningID
+			}
+			if token == "" {
+				token = runningToken
 			}
 		}
 	}
@@ -630,6 +665,20 @@ func refreshUnitFile(serverURL, service string, userSystemd bool, deviceID, devi
 		desired = applySupplementaryGroups(desired, hostSupplementaryGroups())
 	}
 
+	// A unit that names a token file is unusable without it, and the updater is
+	// the only thing that can provision one on a device whose unit was rebuilt.
+	// Writing the unit without either the file or the token is how a repair
+	// turned into a device that never came back.
+	if path := unitTokenFilePath(desired); path != "" {
+		if strings.TrimSpace(deviceToken) == "" {
+			if info, statErr := os.Stat(path); statErr != nil || info.Size() == 0 {
+				return false, fmt.Errorf("unit references %s but no device token is available; reinstall the agent", path)
+			}
+		} else if err := ensureTokenFile(path, deviceToken, unitGroup(desired)); err != nil {
+			return false, fmt.Errorf("provision device token file: %w", err)
+		}
+	}
+
 	if err := os.WriteFile(target, []byte(desired), 0o644); err != nil {
 		return false, fmt.Errorf("write unit %s: %w", target, err)
 	}
@@ -1007,4 +1056,140 @@ func resolveDeviceToken(token, tokenFile string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(data))
+}
+
+// daemonStatePath is the state file the installed unit writes through
+// StateDirectory=sync-win. The root updater can be started outside that unit,
+// where STATE_DIRECTORY is not set, so it reads this path explicitly.
+const daemonStatePath = "/var/lib/sync-win/agent-state.json"
+
+// procRoot is a seam for tests.
+var procRoot = "/proc"
+
+// credentialsFromRunningAgent reads the credentials of a live agent daemon
+// from its own argv.
+//
+// systemd keeps a unit it can no longer find on disk in memory: the service
+// stays active with Loaded: not-found until the next restart, and the unit file
+// that held the token is gone. The running process still carries the token in
+// its command line, and the root updater is the only thing that can save it.
+func credentialsFromRunningAgent() (id, token, server string) {
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return "", "", ""
+	}
+	for _, entry := range entries {
+		if _, err := strconv.Atoi(entry.Name()); err != nil {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(procRoot, entry.Name(), "cmdline"))
+		if err != nil {
+			continue
+		}
+		// Only the installed service may supply a credential to a root process.
+		// Any user can run a binary with a chosen argv; the service cgroup is
+		// what proves this is the real daemon systemd started.
+		cgroup, err := os.ReadFile(filepath.Join(procRoot, entry.Name(), "cgroup"))
+		if err != nil || !strings.Contains(string(cgroup), "sync-win-agent.service") {
+			continue
+		}
+		args := strings.Split(strings.TrimRight(string(data), "\x00"), "\x00")
+		if len(args) == 0 || !hasAgentDaemonArg(args) {
+			continue
+		}
+		deviceID := argValue(args, "--device-id")
+		deviceToken := argValue(args, "--device-token")
+		if deviceToken == "" {
+			deviceToken = resolveDeviceToken("", argValue(args, "--device-token-file"))
+		}
+		deviceServer := argValue(args, "--server")
+		if deviceID != "" && deviceToken != "" {
+			return deviceID, deviceToken, deviceServer
+		}
+	}
+	return "", "", ""
+}
+
+func hasAgentDaemonArg(args []string) bool {
+	agent, daemon := false, false
+	for _, arg := range args {
+		if filepath.Base(arg) == "sync-win-agent" {
+			agent = true
+		}
+		if arg == "daemon" {
+			daemon = true
+		}
+	}
+	return agent && daemon
+}
+
+// argValue reads --name value and --name=value from an argv slice.
+func argValue(args []string, name string) string {
+	for i, arg := range args {
+		if arg == name && i+1 < len(args) {
+			return args[i+1]
+		}
+		if strings.HasPrefix(arg, name+"=") {
+			return strings.TrimPrefix(arg, name+"=")
+		}
+	}
+	return ""
+}
+
+// unitTokenFilePath returns the path a unit passes to --device-token-file.
+func unitTokenFilePath(unit string) string {
+	for _, line := range strings.Split(unit, "\n") {
+		if !strings.Contains(line, "--device-token-file") {
+			continue
+		}
+		if path := argValue(strings.Fields(line), "--device-token-file"); path != "" {
+			return path
+		}
+	}
+	return ""
+}
+
+func unitGroup(unit string) string {
+	for _, line := range strings.Split(unit, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "Group=") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "Group="))
+		}
+	}
+	return "sync-win"
+}
+
+// ensureTokenFile provisions the credential file a unit references, without
+// ever overwriting an existing one (a reinstall writes the current token and
+// must not lose it to an older copy the updater still holds).
+func ensureTokenFile(path, token, group string) error {
+	if path == "" || strings.TrimSpace(token) == "" {
+		return nil
+	}
+	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strings.TrimSpace(token)+"\n"), 0o600); err != nil {
+		return err
+	}
+	if g, err := user.LookupGroup(group); err == nil {
+		if gid, convErr := strconv.Atoi(g.Gid); convErr == nil {
+			// The updater runs as root; a test run may not. A failed chown is
+			// reported by the restart that follows, not swallowed here.
+			_ = os.Chown(tmp, 0, gid)
+		}
+	}
+	if err := os.Chmod(tmp, 0o640); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

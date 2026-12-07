@@ -371,6 +371,28 @@ sudo journalctl -u sync-win-agent.service -n 50
 # - Invalid device credentials
 ```
 
+### The agent disappeared after a reboot
+
+An older installer could leave the service running from a definition systemd no
+longer had — `Loaded: not-found` while `Active: active` — because the unit file
+had been deleted. After the next boot there was nothing to start, and the device
+credential had lived only in that unit.
+
+Rerun the install command from the dashboard. It adopts the existing device
+record through the machine id, so the device and its history are kept.
+
+From agent 0.11.7 the agent also keeps the credential in
+`/var/lib/sync-win/agent-state.json`. If a unit or `/etc/sync-win/device-token`
+is lost, the root updater rebuilds both from that copy (or from the running
+daemon's own command line) and starts the service; a reboot recovers within one
+update interval. On a device that is already dark, rerun the installer once.
+
+```bash
+sudo systemctl status sync-win-agent.service
+sudo ls -l /etc/sync-win/device-token
+sudo journalctl -u sync-win-agent-update.service -n 20
+```
+
 ### Permission denied
 
 The installer must run as root:
