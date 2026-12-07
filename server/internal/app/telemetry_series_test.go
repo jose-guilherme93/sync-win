@@ -248,8 +248,10 @@ func TestTelemetrySeriesEnforcesDeviceOwnership(t *testing.T) {
 	otherToken := newSessionToken(t, s, other.ID)
 
 	rec := seriesSeriesGet(t, s, otherToken, device.ID, "?window=1h")
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("other owner status = %d, want 403", rec.Code)
+	if rec.Code != http.StatusNotFound {
+		// Another owner's device must look absent, not forbidden: a 403 for a
+		// real id and a 404 for an invented one is an existence oracle.
+		t.Fatalf("other owner status = %d, want 404", rec.Code)
 	}
 
 	rec = seriesSeriesGet(t, s, otherToken, "no-such-device", "?window=1h")
@@ -259,8 +261,8 @@ func TestTelemetrySeriesEnforcesDeviceOwnership(t *testing.T) {
 
 	// No authentication at all is not a public route.
 	rec = seriesSeriesGet(t, s, "", device.ID, "?window=1h")
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("anonymous status = %d, want 403", rec.Code)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous status = %d, want 401", rec.Code)
 	}
 }
 

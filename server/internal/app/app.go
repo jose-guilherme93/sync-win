@@ -2055,13 +2055,13 @@ func (s *Server) handleTelemetryHistory(w http.ResponseWriter, r *http.Request, 
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	device, err := s.store.GetDevice(deviceID)
-	if err != nil {
-		s.writeError(w, http.StatusNotFound, errors.New("device not found"))
+	ownerID, ok := s.requireSession(w, r)
+	if !ok {
 		return
 	}
-	if device.OwnerID != s.ownerID(r) {
-		s.writeError(w, http.StatusForbidden, errors.New("not authorized"))
+	device, err := s.store.GetDevice(deviceID)
+	if err != nil || device.OwnerID != ownerID {
+		s.writeError(w, http.StatusNotFound, errors.New("device not found"))
 		return
 	}
 	limit := 120
@@ -2271,13 +2271,13 @@ func (s *Server) handleTelemetrySeries(w http.ResponseWriter, r *http.Request, d
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	device, err := s.store.GetDevice(deviceID)
-	if err != nil {
-		s.writeError(w, http.StatusNotFound, errors.New("device not found"))
+	ownerID, ok := s.requireSession(w, r)
+	if !ok {
 		return
 	}
-	if device.OwnerID != s.ownerID(r) {
-		s.writeError(w, http.StatusForbidden, errors.New("not authorized"))
+	device, err := s.store.GetDevice(deviceID)
+	if err != nil || device.OwnerID != ownerID {
+		s.writeError(w, http.StatusNotFound, errors.New("device not found"))
 		return
 	}
 
@@ -2380,13 +2380,13 @@ func (s *Server) handleDeleteDeviceTelemetry(w http.ResponseWriter, r *http.Requ
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	device, err := s.store.GetDevice(deviceID)
-	if err != nil {
-		s.writeError(w, http.StatusNotFound, errors.New("device not found"))
+	ownerID, ok := s.requireSession(w, r)
+	if !ok {
 		return
 	}
-	if device.OwnerID != s.ownerID(r) {
-		s.writeError(w, http.StatusForbidden, errors.New("not authorized"))
+	device, err := s.store.GetDevice(deviceID)
+	if err != nil || device.OwnerID != ownerID {
+		s.writeError(w, http.StatusNotFound, errors.New("device not found"))
 		return
 	}
 	if err := s.store.CleanupDeviceTelemetry(deviceID); err != nil {
