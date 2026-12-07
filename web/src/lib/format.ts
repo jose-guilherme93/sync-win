@@ -69,8 +69,15 @@ export function formatAbsolute(value: Timestamp): string {
 export function formatBytes(value: number | null | undefined, digits = 1): string {
   if (value == null || !Number.isFinite(value) || value <= 0) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
-  const index = value < 1024 ? 0 : Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1)
-  return `${(value / 1024 ** index).toFixed(index === 0 ? 0 : digits)} ${units[index]}`
+  let index = value < 1024 ? 0 : Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1)
+  let scaled = value / 1024 ** index
+  // Rounding the mantissa can reach 1024 (1048575 B was "1024.0 KB"). Promote
+  // to the next unit so the result never reads as "1024 KB".
+  if (index < units.length - 1 && Number(scaled.toFixed(index === 0 ? 0 : digits)) >= 1024) {
+    index += 1
+    scaled = value / 1024 ** index
+  }
+  return `${scaled.toFixed(index === 0 ? 0 : digits)} ${units[index]}`
 }
 
 export function formatRate(value: number | null | undefined): string {

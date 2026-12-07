@@ -28,6 +28,8 @@ type ProcessHistorySampler struct {
 
 	seen        map[string]ProcessRow
 	emitted     map[string]struct{}
+	emittedFIFO []string
+	emittedHead int
 	initialized bool
 }
 
@@ -148,7 +150,7 @@ func (s *ProcessHistorySampler) observe(rows []ProcessRow, now time.Time) {
 			if _, dup := s.emitted[evKey]; dup {
 				continue
 			}
-			s.emitted[evKey] = struct{}{}
+			s.rememberEmittedLocked(evKey)
 			s.appendEventLocked(ProcessHistoryEvent{
 				T:    now.Unix(),
 				Type: "started",
@@ -165,7 +167,7 @@ func (s *ProcessHistorySampler) observe(rows []ProcessRow, now time.Time) {
 			if _, dup := s.emitted[evKey]; dup {
 				continue
 			}
-			s.emitted[evKey] = struct{}{}
+			s.rememberEmittedLocked(evKey)
 			s.appendEventLocked(ProcessHistoryEvent{
 				T:    now.Unix(),
 				Type: "exited",
@@ -205,6 +207,32 @@ func (s *ProcessHistorySampler) appendEventLocked(ev ProcessHistoryEvent) {
 	}
 	if len(s.pendingEvents) > s.eventCapacity {
 		s.pendingEvents = s.pendingEvents[len(s.pendingEvents)-s.eventCapacity:]
+	}
+}
+
+// rememberEmittedLocked records an identity whose transition was already
+// emitted, and forgets the oldest ones once the window is full.
+//
+// The set exists to suppress a duplicate started/exited event when the same
+// pid+start_time identity reappears within a boot. It used to grow for the
+// whole life of the daemon, one entry per process that ever started or exited,
+// which is tens of thousands of keys a day on a build host. The event rings
+// hold eventCapacity entries, so a window several times that size keeps the
+// dedupe useful without the leak.
+func (s *ProcessHistorySampler) rememberEmittedLocked(key string) {
+	limit := 4 * s.eventCapacity
+	if limit < 64 {
+		limit = 64
+	}
+	s.emitted[key] = struct{}{}
+	s.emittedFIFO = append(s.emittedFIFO, key)
+	for len(s.emittedFIFO)-s.emittedHead > limit {
+		delete(s.emitted, s.emittedFIFO[s.emittedHead])
+		s.emittedHead++
+	}
+	if s.emittedHead >= 1024 && s.emittedHead*2 >= len(s.emittedFIFO) {
+		s.emittedFIFO = append([]string(nil), s.emittedFIFO[s.emittedHead:]...)
+		s.emittedHead = 0
 	}
 }
 

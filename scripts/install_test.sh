@@ -13,6 +13,9 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FAILURES=0
+WORK="$(mktemp -d)"
+cleanup_work() { rm -rf "$WORK"; }
+trap cleanup_work EXIT
 
 # shellcheck source=/dev/null
 source "$HERE/install.sh"
@@ -92,6 +95,109 @@ if printf '%s\n' "${argv[@]}" | grep -qxF -- "--setenv=SYNCWIN_SERVER=$SYNCWIN_S
 else
     fail "a semicolon in a value stays inside one argument"
 fi
+
+# --- the detached run must inherit every choice the operator made ------------
+#
+# SYNCWIN_DETACH_PASSTHROUGH is written by hand, and a name in it that the
+# script never reads drops the operator's choice silently: the foreground run
+# hands systemd-run a variable nobody looks at, and the detached run falls back
+# to its default. SYNCWIN_INSTALL_LYNIS was exactly that, for the real variable
+# SYNCWIN_LYNIS, so a device installed from a remote terminal got Lynis after
+# the operator declined it. These cases fail if either direction regresses.
+
+assert_passthrough() {
+    local name="$1" value="$2" had=0 previous=""
+    if declare -p "$name" >/dev/null 2>&1; then
+        had=1
+        previous="${!name}"
+    fi
+    export "$name=$value"
+    mapfile -t argv < <(install_detach_argv "/run/i.sh" "u")
+    if printf '%s\n' "${argv[@]}" | grep -qxF -- "--setenv=${name}=${value}"; then
+        pass "the detached run inherits $name"
+    else
+        fail "the detached run drops $name"
+    fi
+    if [ "$had" = "1" ]; then export "$name=$previous"; else unset "$name"; fi
+}
+
+assert_passthrough SYNCWIN_SERVER "https://sync.example"
+assert_passthrough SYNCWIN_TOKEN "tok"
+assert_passthrough SYNCWIN_USER "syncwin-alt"
+assert_passthrough SYNCWIN_GROUP "syncwin-alt"
+assert_passthrough SYNCWIN_AUTO_UPDATE "0"
+assert_passthrough SYNCWIN_SSH_ON_INSTALL "0"
+assert_passthrough SYNCWIN_LYNIS "0"
+assert_passthrough AUTO_INSTALL_DEPS "1"
+assert_passthrough SUDO_USER "alice"
+
+for name in $SYNCWIN_DETACH_PASSTHROUGH; do
+    # One occurrence is the list itself; a real variable is read somewhere too.
+    if [ "$(grep -c "$name" "$HERE/install.sh")" -gt 1 ]; then
+        pass "$name is read by the installer, not only passed"
+    else
+        fail "$name is passed to the detached run but never read"
+    fi
+done
+
+unset SYNCWIN_SERVER SYNCWIN_TOKEN SYNCWIN_USER SYNCWIN_GROUP \
+    SYNCWIN_AUTO_UPDATE SYNCWIN_SSH_ON_INSTALL SYNCWIN_LYNIS AUTO_INSTALL_DEPS SUDO_USER
+
+# --- a reinstall that disables updates must disarm the previous install ------
+#
+# SYNCWIN_AUTO_UPDATE=0 used to print a warning and return, leaving the timer
+# and path unit from the earlier install enabled: the device kept updating
+# against the operator's choice, and readiness reported a healthy updater.
+
+FAKE_BIN="$WORK/bin"
+SYSTEMCTL_LOG="$WORK/systemctl.log"
+mkdir -p "$FAKE_BIN"
+cat > "$FAKE_BIN/systemctl" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$SYSTEMCTL_LOG"
+exit 0
+EOF
+chmod +x "$FAKE_BIN/systemctl"
+
+SYNCWIN_UPDATE_SERVICE_FILE="$WORK/update.service"
+SYNCWIN_UPDATE_TIMER_FILE="$WORK/update.timer"
+SYNCWIN_UPDATE_PATH_FILE="$WORK/update.path"
+: > "$SYNCWIN_UPDATE_SERVICE_FILE"
+: > "$SYNCWIN_UPDATE_TIMER_FILE"
+: > "$SYNCWIN_UPDATE_PATH_FILE"
+: > "$SYSTEMCTL_LOG"
+SYNCWIN_AUTO_UPDATE=0
+PATH="$FAKE_BIN:$PATH" install_auto_update >/dev/null 2>&1
+
+if [ ! -e "$SYNCWIN_UPDATE_TIMER_FILE" ] && [ ! -e "$SYNCWIN_UPDATE_PATH_FILE" ] && [ ! -e "$SYNCWIN_UPDATE_SERVICE_FILE" ]; then
+    pass "disabling updates removes the updater units"
+else
+    fail "disabling updates leaves updater units behind"
+fi
+if grep -q -- "disable --now sync-win-agent-update.timer" "$SYSTEMCTL_LOG" \
+    && grep -q -- "disable --now sync-win-agent-update.path" "$SYSTEMCTL_LOG"; then
+    pass "disabling updates disables the timer and the path unit"
+else
+    fail "disabling updates leaves the timer or path unit enabled"
+fi
+
+# Readiness must not report a missing updater the operator asked not to have.
+printf '[Service]\nSupplementaryGroups=systemd-journal\n' > "$WORK/agent.service"
+SYNCWIN_SERVICE_FILE="$WORK/agent.service"
+: > "$SYSTEMCTL_LOG"
+readiness_output="$(PATH="$FAKE_BIN:$PATH" verify_agent_readiness 2>&1 || true)"
+if grep -q "enable" "$SYSTEMCTL_LOG"; then
+    fail "readiness tries to enable an updater that was disabled on purpose"
+else
+    pass "readiness leaves a deliberately disabled updater alone"
+fi
+case "$readiness_output" in
+    *"will not work"*) fail "readiness claims the Logs screen will not work when updates are disabled" ;;
+    *) pass "readiness stays quiet when updates are disabled" ;;
+esac
+
+SYNCWIN_AUTO_UPDATE=1
+unset SYNCWIN_SERVICE_FILE SYNCWIN_UPDATE_SERVICE_FILE SYNCWIN_UPDATE_TIMER_FILE SYNCWIN_UPDATE_PATH_FILE
 
 # --- install_detach_env_safe -------------------------------------------------
 

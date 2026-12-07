@@ -9,8 +9,18 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+// authKeysMu serializes the read-modify-write of an authorized_keys file.
+//
+// The helper handles every connection in its own goroutine, and two sessions
+// opened close together (or a revoke landing next to an inject) both read the
+// same file and write their own version back. The last rename won and the other
+// session's key was silently lost, which showed up as an ssh that died for no
+// reason. One mutex is enough: these writes are rare and tiny.
+var authKeysMu sync.Mutex
 
 // marker returns the comment token appended to a managed key line. Revocation
 // removes every line that carries it, so a session cannot leave a stray key
@@ -81,6 +91,8 @@ func filterMarkerLines(content, id string) string {
 // InjectFile appends a line to an authorized_keys file, replacing any prior line
 // with the same session marker. It is idempotent and atomic.
 func InjectFile(path, line, id string, uid, gid int) error {
+	authKeysMu.Lock()
+	defer authKeysMu.Unlock()
 	content, err := readIfExists(path)
 	if err != nil {
 		return err
@@ -91,6 +103,8 @@ func InjectFile(path, line, id string, uid, gid int) error {
 
 // RevokeFile removes every line carrying the session marker.
 func RevokeFile(path, id string, uid, gid int) error {
+	authKeysMu.Lock()
+	defer authKeysMu.Unlock()
 	content, err := readIfExists(path)
 	if err != nil {
 		return err

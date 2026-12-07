@@ -130,13 +130,7 @@ func parseRawPayload(payload []byte, ts time.Time) *rawSample {
 	}
 	var netRX, netTX float64
 	if hw.NetworkIFaces != nil {
-		for _, iface := range hw.NetworkIFaces {
-			if iface.Name == "lo" || iface.Name == "docker0" {
-				continue
-			}
-			netRX += iface.RXRate
-			netTX += iface.TXRate
-		}
+		netRX, netTX = countedNetRates(hw.NetworkIFaces)
 	}
 	return &rawSample{
 		Timestamp: ts,

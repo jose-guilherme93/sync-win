@@ -32,6 +32,7 @@
   import DeviceSettings from './components/screens/DeviceSettings.svelte'
   import AppSettings from './components/screens/AppSettings.svelte'
   import Notifications from './components/screens/Notifications.svelte'
+  import ReleaseNotes from './components/screens/ReleaseNotes.svelte'
   import { nav, DEVICE_SCOPED, type Section } from './lib/router'
   import { selectedRange, DEFAULT_RANGE, type RangeId } from './lib/timerange'
   import { mergeDeviceDetail } from './lib/device'
@@ -925,6 +926,7 @@
     findings: 'Findings',
     agents: 'Agents',
     reports: 'Reports',
+    releasenotes: "What's new",
     notifications: 'Notifications',
     configuration: 'Settings'
   }
@@ -1674,6 +1676,8 @@
             <Agents {devices} {shippedAgentVersion} />
           {:else if navState.section === 'reports'}
             <Reports {devices} onSelect={selectDevice} />
+          {:else if navState.section === 'releasenotes'}
+            <ReleaseNotes authHeaders={ownerHeaders} />
           {:else if navState.section === 'configuration'}
             <AppSettings {devices} authHeaders={ownerHeaders} />
           {:else if navState.section === 'notifications'}

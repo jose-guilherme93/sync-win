@@ -57,7 +57,10 @@
 
   let viewport: HTMLDivElement | null = null
 
-  $: hasMore = offset + entries.length < total
+  // offset is already the number of loaded entries after an append, so adding
+  // entries.length counted the page twice and hid "Load older" while rows were
+  // still on the server.
+  $: hasMore = entries.length < total
   $: filtered = entries.length > 0 && entries.filter((e) => matchesFilter(e, level, source, search)).length
 
   async function fetchPage(nextOffset: number, append: boolean) {

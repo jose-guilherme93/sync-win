@@ -14,6 +14,7 @@ export type Section =
   | 'findings'
   | 'agents'
   | 'reports'
+  | 'releasenotes'
   // Device-scoped — hardware
   | 'overview'
   | 'cpu'
@@ -66,7 +67,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { section: 'alerts', label: 'Alerts', icon: 'bell' },
       { section: 'findings', label: 'Findings', icon: 'shield' },
       { section: 'agents', label: 'Agents', icon: 'gauge' },
-      { section: 'reports', label: 'Reports', icon: 'chart' }
+      { section: 'reports', label: 'Reports', icon: 'chart' },
+      { section: 'releasenotes', label: "What's new", icon: 'file' }
     ]
   },
   {

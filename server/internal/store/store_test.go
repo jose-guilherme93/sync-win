@@ -888,6 +888,13 @@ func TestRetentionCleanupReclaimsOrphanedTelemetry(t *testing.T) {
 		t.Fatalf("register live device: %v", err)
 	}
 
+	// A database written before DeleteDevice removed its own rows can still
+	// hold telemetry for a device that no longer exists. Seed that legacy state
+	// directly: the sweep is what reclaims it.
+	if err := store.DeleteDevice(gone.ID); err != nil {
+		t.Fatalf("delete device: %v", err)
+	}
+
 	for _, id := range []string{gone.ID, live.ID} {
 		if err := store.AppendTelemetry(id, []byte(`{"cpu_usage_percent":10}`)); err != nil {
 			t.Fatalf("append raw telemetry: %v", err)
@@ -899,12 +906,8 @@ func TestRetentionCleanupReclaimsOrphanedTelemetry(t *testing.T) {
 		}
 	}
 
-	// Deleting the device removes the device row but not its telemetry.
-	if err := store.DeleteDevice(gone.ID); err != nil {
-		t.Fatalf("delete device: %v", err)
-	}
 	if n := countTelemetry(t, store, gone.ID); n == 0 {
-		t.Fatal("test setup: telemetry should still exist before the sweep")
+		t.Fatal("test setup: orphaned telemetry should exist before the sweep")
 	}
 
 	if _, err := store.RunRetentionCleanup(); err != nil {

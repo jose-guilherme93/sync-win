@@ -46,9 +46,12 @@ function pointFromHardware(hw: Record<string, any>, timestamp: string): ChartPoi
     netTx: hw.net_tx_rate || 0,
     temp: hw.cpu_temperature || null,
     disk: primaryDiskPercent(hw),
-    diskRead: hw.disk_read_rate || undefined,
-    diskWrite: hw.disk_write_rate || undefined,
-    power: hw.power_watts || undefined
+    // ??, not ||: an idle disk or a zero reading is a measured 0, and a gap in
+    // the live chart where the history shows a flat 0 line is a lie. A missing
+    // field still becomes undefined.
+    diskRead: hw.disk_read_rate ?? undefined,
+    diskWrite: hw.disk_write_rate ?? undefined,
+    power: hw.power_watts ?? undefined
   }
 }
 

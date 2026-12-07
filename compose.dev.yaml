@@ -63,6 +63,8 @@ services:
       LOG_CONSOLE_LEVEL: "${LOG_CONSOLE_LEVEL:-INFO}"
     volumes:
       - ./server:/src/server
+      - ./CHANGELOG.md:/app/CHANGELOG.md:ro
+      - ./version.txt:/app/version.txt:ro
       - ./data-dev:/data
     healthcheck:
       test: ["CMD", "curl", "-fs", "http://localhost:8080/health"]

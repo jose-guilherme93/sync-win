@@ -88,13 +88,54 @@ type sessionIO interface {
 
 type hostedSession struct {
 	ticket   string
-	conn     sessionConn
-	term     sessionIO
 	cancel   context.CancelFunc
 	activity int64
 
+	// conn and term are written after the session is visible in the host map,
+	// and Resize/end read them from other goroutines. Every access goes through
+	// the getters and setters below.
+	stateMu sync.Mutex
+	conn    sessionConn
+	term    sessionIO
+
 	closeOnce sync.Once
 	onEnd     func()
+}
+
+func (s *hostedSession) setCancel(cancel context.CancelFunc) {
+	s.stateMu.Lock()
+	s.cancel = cancel
+	s.stateMu.Unlock()
+}
+
+func (s *hostedSession) cancelFunc() context.CancelFunc {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	return s.cancel
+}
+
+func (s *hostedSession) setConnection(conn sessionConn) {
+	s.stateMu.Lock()
+	s.conn = conn
+	s.stateMu.Unlock()
+}
+
+func (s *hostedSession) connection() sessionConn {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	return s.conn
+}
+
+func (s *hostedSession) setTerminal(term sessionIO) {
+	s.stateMu.Lock()
+	s.term = term
+	s.stateMu.Unlock()
+}
+
+func (s *hostedSession) terminal() sessionIO {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	return s.term
 }
 
 func (s *hostedSession) touch() {
@@ -106,14 +147,14 @@ func (s *hostedSession) end() {
 		// A hosted terminal is long-lived; its end is worth a line in the journal
 		// because a session that never ends holds an ssh process and a key.
 		log.Printf("remote session %s closed", shortTicket(s.ticket))
-		if s.cancel != nil {
-			s.cancel()
+		if cancel := s.cancelFunc(); cancel != nil {
+			cancel()
 		}
-		if s.conn != nil {
-			_ = s.conn.Close()
+		if conn := s.connection(); conn != nil {
+			_ = conn.Close()
 		}
-		if s.term != nil {
-			_ = s.term.Close()
+		if term := s.terminal(); term != nil {
+			_ = term.Close()
 		}
 		if s.onEnd != nil {
 			s.onEnd()
@@ -243,7 +284,7 @@ func (h *SessionHost) start(session *hostedSession, spec SessionSpec, attachURL 
 	keyPath := filepath.Join(keyDir, "id")
 
 	ctx, cancel := context.WithCancel(context.Background())
-	session.cancel = cancel
+	session.setCancel(cancel)
 	// Any failure before the pumps start must release the context and the
 	// socket; the map slot is released by the caller.
 	started := false
@@ -277,7 +318,7 @@ func (h *SessionHost) start(session *hostedSession, spec SessionSpec, attachURL 
 		_ = os.RemoveAll(keyDir)
 		return fmt.Errorf("session attach failed: %w", err)
 	}
-	session.conn = conn
+	session.setConnection(conn)
 
 	term, err := h.startProcess(ctx, spec, keyPath)
 	if err != nil {
@@ -286,7 +327,7 @@ func (h *SessionHost) start(session *hostedSession, spec SessionSpec, attachURL 
 		_ = os.RemoveAll(keyDir)
 		return err
 	}
-	session.term = term
+	session.setTerminal(term)
 
 	session.onEnd = func() {
 		// A failed revoke is not fatal: the key carries its own expiry-time, so
@@ -303,6 +344,12 @@ func (h *SessionHost) start(session *hostedSession, spec SessionSpec, attachURL 
 // pump relays the terminal until either side closes or the operator is idle.
 func (h *SessionHost) pump(ctx context.Context, session *hostedSession) {
 	defer session.end()
+
+	terminal := session.terminal()
+	connection := session.connection()
+	if terminal == nil || connection == nil {
+		return
+	}
 
 	idle := h.Idle
 	if idle <= 0 {
@@ -328,13 +375,13 @@ func (h *SessionHost) pump(ctx context.Context, session *hostedSession) {
 	// `-tt` shell does not exit on stdin EOF on its own.
 	go func() {
 		for {
-			data, err := session.conn.Read(ctx)
+			data, err := connection.Read(ctx)
 			if err != nil {
 				session.end()
 				return
 			}
 			session.touch()
-			if _, err := session.term.Write(data); err != nil {
+			if _, err := terminal.Write(data); err != nil {
 				session.end()
 				return
 			}
@@ -343,10 +390,10 @@ func (h *SessionHost) pump(ctx context.Context, session *hostedSession) {
 
 	buf := make([]byte, 32*1024)
 	for {
-		n, err := session.term.Read(buf)
+		n, err := terminal.Read(buf)
 		if n > 0 {
 			session.touch()
-			if writeErr := session.conn.Write(ctx, buf[:n]); writeErr != nil {
+			if writeErr := connection.Write(ctx, buf[:n]); writeErr != nil {
 				return
 			}
 		}
@@ -367,7 +414,14 @@ func (h *SessionHost) Resize(ticket string, cols, rows int) error {
 	if session == nil {
 		return errors.New("no such session")
 	}
-	return session.term.Resize(cols, rows)
+	term := session.terminal()
+	if term == nil {
+		// The browser sends its first size as soon as its socket opens, which
+		// can be before ssh has been spawned. This used to dereference a nil
+		// interface and panic the root helper hosting every open terminal.
+		return errors.New("session is still attaching")
+	}
+	return term.Resize(cols, rows)
 }
 
 // Count reports how many terminals this device is carrying.
