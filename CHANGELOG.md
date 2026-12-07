@@ -11,6 +11,14 @@ Versions are decided by release-please: it reads the Conventional Commits on
 version, and a breaking change increases the major version. Merging that pull
 request publishes the image and creates the tag.
 
+## [0.19.3](https://github.com/jose-guilherme93/sync-win/compare/v0.19.2...v0.19.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* **agent:** keep the device credential recoverable across a lost unit ([1eec934](https://github.com/jose-guilherme93/sync-win/commit/1eec9340e351bb3c4a441ccd575c65ef7ead8a1e))
+* **agent:** recover a device whose unit or token file was lost ([7425e3f](https://github.com/jose-guilherme93/sync-win/commit/7425e3f96e5594ee89bd9550ff2b5381c9067927))
+
 ## [0.19.2](https://github.com/jose-guilherme93/sync-win/compare/v0.19.1...v0.19.2) (2026-12-07)
 
 
