@@ -37,6 +37,22 @@ type Queue struct {
 	types        map[string]string     // requestID → request type (list, stats, start, …)
 	ownerCreated map[string]time.Time  // requestID → enqueue time
 	ttl          time.Duration
+	// metadataTTL is how long a request's owner/type survive. It is longer than
+	// ttl on purpose: a docker image pull or compose up outlives the pending
+	// request, and StoreResult must still accept the answer when it arrives.
+	metadataTTL time.Duration
+}
+
+// metadataRetention is the window in which a late result is still accepted.
+// The slowest UI wait is 15 minutes for an image pull, and the agent allows
+// 10 for the pull itself; 20 leaves room for both without keeping metadata
+// for requests the agent never answered.
+func metadataRetention(ttl time.Duration) time.Duration {
+	retention := 40 * ttl
+	if retention < 20*time.Minute {
+		retention = 20 * time.Minute
+	}
+	return retention
 }
 
 // NewQueue creates a new Docker request queue.
@@ -48,6 +64,7 @@ func NewQueue(ttl time.Duration) *Queue {
 		types:        make(map[string]string),
 		ownerCreated: make(map[string]time.Time),
 		ttl:          ttl,
+		metadataTTL:  metadataRetention(ttl),
 	}
 }
 
@@ -171,7 +188,7 @@ func (q *Queue) Cleanup() {
 		}
 	}
 	for id, created := range q.ownerCreated {
-		if now.Sub(created) > 2*q.ttl {
+		if now.Sub(created) > q.metadataTTL {
 			delete(q.owners, id)
 			delete(q.types, id)
 			delete(q.ownerCreated, id)
