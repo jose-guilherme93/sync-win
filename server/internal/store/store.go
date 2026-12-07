@@ -1243,7 +1243,7 @@ func (s *Store) initSchema() error {
 	// datetime('now'), which carries no timezone marker: a browser parses it as
 	// local time, so every audit in the history was offset by the viewer's
 	// timezone. New rows are written as RFC3339; normalise the old ones once.
-	_, _ = s.db.Exec(`UPDATE security_audits SET created_at = replace(created_at, ' ', 'T') || 'Z'
+	_, _ = s.db.ExecContext(context.Background(), `UPDATE security_audits SET created_at = replace(created_at, ' ', 'T') || 'Z'
 		WHERE created_at != '' AND created_at NOT LIKE '%T%'`)
 	return nil
 }
@@ -2606,20 +2606,20 @@ func (s *Store) DeleteDevice(deviceID string) error {
 		"remote_sessions",
 		"device_logs",
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(context.Background(), nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, table := range deviceTables {
-		if _, err := tx.Exec("DELETE FROM "+table+" WHERE device_id = ?", deviceID); err != nil {
-			return fmt.Errorf("delete %s for device: %w", table, err)
+		if _, execErr := tx.ExecContext(context.Background(), "DELETE FROM "+table+" WHERE device_id = ?", deviceID); execErr != nil {
+			return fmt.Errorf("delete %s for device: %w", table, execErr)
 		}
 	}
 	// The server's own access/audit log is deliberately kept: it records what
 	// the server did, not what belonged to the device.
-	if _, err := tx.Exec("DELETE FROM devices WHERE id = ?", deviceID); err != nil {
-		return err
+	if _, execErr := tx.ExecContext(context.Background(), "DELETE FROM devices WHERE id = ?", deviceID); execErr != nil {
+		return execErr
 	}
 	return tx.Commit()
 }
