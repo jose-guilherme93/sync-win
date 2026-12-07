@@ -108,8 +108,9 @@ func TestLoadWithoutAFileStillReportsTheVersion(t *testing.T) {
 
 func TestParseDropsDuplicateItems(t *testing.T) {
 	content := "## [0.19.1](x) (2026-12-07)\n\n### Bug Fixes\n\n" +
-		"* server: the same change ([1111111](u))\n" +
-		"* server: the same change ([2222222](u))\n" +
+		"* **server:** the same change ([1111111](u))\n" +
+		"* the same change ([2222222](u))\n" +
+		"* **server:** the same change ([3333333](u))\n" +
 		"* server: another change\n"
 	releases := Parse(content, 1)
 	if len(releases) != 1 || len(releases[0].Sections) != 1 {
@@ -117,13 +118,23 @@ func TestParseDropsDuplicateItems(t *testing.T) {
 	}
 	items := releases[0].Sections[0].Items
 	if len(items) != 2 || items[0] != "server: the same change" {
-		t.Fatalf("items = %#v, want the duplicate collapsed", items)
+		t.Fatalf("items = %#v, want one scoped copy of the repeated change", items)
 	}
 }
 
-// The repository changelog is the real input; release-please has listed a
-// merge commit's subject next to the commit itself, and the screen must not
-// show the change twice.
+func TestParseKeepsTheSameTextUnderDifferentScopes(t *testing.T) {
+	content := "## [0.19.1](x) (2026-12-07)\n\n### Features\n\n" +
+		"* server: refresh the cache\n* web: refresh the cache\n"
+	releases := Parse(content, 1)
+	items := releases[0].Sections[0].Items
+	if len(items) != 2 {
+		t.Fatalf("items = %#v, want both scopes kept", items)
+	}
+}
+
+// The repository changelog is the real input; release-please lists a merge
+// commit's title next to the scoped commit, and the screen must not show the
+// change twice.
 func TestRepositoryChangelogHasNoDuplicateItems(t *testing.T) {
 	data, err := os.ReadFile("../../../CHANGELOG.md")
 	if err != nil {
@@ -131,12 +142,13 @@ func TestRepositoryChangelogHasNoDuplicateItems(t *testing.T) {
 	}
 	for _, release := range Parse(string(data), 50) {
 		for _, section := range release.Sections {
-			seen := map[string]bool{}
+			seen := map[string]string{}
 			for _, item := range section.Items {
-				if seen[item] {
-					t.Errorf("%s %s repeats %q", release.Version, section.Title, item)
+				scope, rest := splitScope(item)
+				if previous, ok := seen[rest]; ok && (previous == "" || scope == "" || previous == scope) {
+					t.Errorf("%s %s repeats %q (scopes %q and %q)", release.Version, section.Title, rest, previous, scope)
 				}
-				seen[item] = true
+				seen[rest] = scope
 			}
 		}
 	}

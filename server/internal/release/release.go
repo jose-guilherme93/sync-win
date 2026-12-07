@@ -124,10 +124,10 @@ func Parse(content string, limit int) []Release {
 				section = &Section{Title: "Changes"}
 			}
 			item := cleanItem(match[1])
-			// Release-please can list the same subject twice when a merge
-			// commit carries it too. The note is one change, not two.
-			if item != "" && !containsItem(section.Items, item) {
-				section.Items = append(section.Items, item)
+			// Release-please can list the same change twice: the scoped commit
+			// and the pull-request title that repeats it without a scope.
+			if item != "" {
+				section.Items = addItem(section.Items, item)
 			}
 			continue
 		}
@@ -174,13 +174,40 @@ func cleanItem(item string) string {
 	return item
 }
 
-func containsItem(items []string, want string) bool {
-	for _, item := range items {
-		if item == want {
-			return true
+// addItem adds a note unless the section already describes the same change.
+//
+// Release-please lists both the merge commit's title and the scoped commit, so
+// "show each release note once" and "server: show each release note once"
+// arrive as two bullets for one change. The scoped form wins because it says
+// where the change lives. Two different scopes with the same text stay apart:
+// they are different changes.
+func addItem(items []string, item string) []string {
+	itemScope, itemRest := splitScope(item)
+	for i, existing := range items {
+		existingScope, existingRest := splitScope(existing)
+		if existingRest != itemRest {
+			continue
+		}
+		if existingScope == itemScope || existingScope == "" || itemScope == "" {
+			if existingScope == "" && itemScope != "" {
+				items[i] = item
+			}
+			return items
 		}
 	}
-	return false
+	return append(items, item)
+}
+
+// splitScope separates the conventional-commit scope release-please writes in
+// bold ("server: text") from the note itself.
+func splitScope(item string) (scope, rest string) {
+	if index := strings.Index(item, ": "); index > 0 {
+		candidate := item[:index]
+		if !strings.ContainsAny(candidate, " \t") && len(candidate) <= 24 {
+			return candidate, item[index+2:]
+		}
+	}
+	return "", item
 }
 
 func clean(value string) string {
