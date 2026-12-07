@@ -105,3 +105,39 @@ func TestLoadWithoutAFileStillReportsTheVersion(t *testing.T) {
 		t.Fatalf("releases = %#v, want an empty non-nil list", notes.Releases)
 	}
 }
+
+func TestParseDropsDuplicateItems(t *testing.T) {
+	content := "## [0.19.1](x) (2026-12-07)\n\n### Bug Fixes\n\n" +
+		"* server: the same change ([1111111](u))\n" +
+		"* server: the same change ([2222222](u))\n" +
+		"* server: another change\n"
+	releases := Parse(content, 1)
+	if len(releases) != 1 || len(releases[0].Sections) != 1 {
+		t.Fatalf("releases = %#v", releases)
+	}
+	items := releases[0].Sections[0].Items
+	if len(items) != 2 || items[0] != "server: the same change" {
+		t.Fatalf("items = %#v, want the duplicate collapsed", items)
+	}
+}
+
+// The repository changelog is the real input; release-please has listed a
+// merge commit's subject next to the commit itself, and the screen must not
+// show the change twice.
+func TestRepositoryChangelogHasNoDuplicateItems(t *testing.T) {
+	data, err := os.ReadFile("../../../CHANGELOG.md")
+	if err != nil {
+		t.Skip(err)
+	}
+	for _, release := range Parse(string(data), 50) {
+		for _, section := range release.Sections {
+			seen := map[string]bool{}
+			for _, item := range section.Items {
+				if seen[item] {
+					t.Errorf("%s %s repeats %q", release.Version, section.Title, item)
+				}
+				seen[item] = true
+			}
+		}
+	}
+}
