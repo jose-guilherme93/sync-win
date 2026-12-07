@@ -34,6 +34,11 @@ The project is built around three main components:
    - persists state across restarts (systemd `StateDirectory`, so
      `/var/lib/sync-win/agent-state.json` for the service, falling back to
      `$XDG_STATE_HOME/sync-win/` when run by hand)
+   - keeps the device credential in that state as well as in the unit/token
+     file. A unit or token file lost by a bad update or an installer rollback is
+     recoverable: the root updater reads the state (or the running daemon's own
+     argv) and provisions `/etc/sync-win/device-token` before it writes a unit
+     that names it, so a reboot no longer leaves a device with no agent
 
 3. Web dashboard
    - Svelte 5 + TypeScript 6 + Vite 8 + Chart.js 4
