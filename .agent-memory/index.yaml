@@ -161,3 +161,6 @@ entries:
   - id: sessions/261109-storage-tab
     path: sessions/261109-storage-tab.md
     type: session
+  - id: sessions/261206-bughunt
+    path: sessions/261206-bughunt.md
+    type: session
