@@ -1134,7 +1134,7 @@ func (s *Store) initSchema() error {
 		os_info           TEXT NOT NULL DEFAULT '',
 		kernel_version    TEXT NOT NULL DEFAULT '',
 		report_json       TEXT NOT NULL DEFAULT '{}',
-		created_at        TEXT NOT NULL DEFAULT (datetime('now'))
+		created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 	);
 	CREATE INDEX IF NOT EXISTS idx_security_audits_device ON security_audits(device_id, created_at DESC);
 	CREATE INDEX IF NOT EXISTS idx_security_audits_owner ON security_audits(owner_id, created_at DESC);
@@ -1236,7 +1236,16 @@ func (s *Store) initSchema() error {
 	_, err := s.db.Exec(
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_files_unique ON files(device_id, category, relative_path, filename)",
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	// security_audits was the one table whose created_at came from SQLite's
+	// datetime('now'), which carries no timezone marker: a browser parses it as
+	// local time, so every audit in the history was offset by the viewer's
+	// timezone. New rows are written as RFC3339; normalise the old ones once.
+	_, _ = s.db.Exec(`UPDATE security_audits SET created_at = replace(created_at, ' ', 'T') || 'Z'
+		WHERE created_at != '' AND created_at NOT LIKE '%T%'`)
+	return nil
 }
 
 func timeText(t time.Time) string {
@@ -1669,7 +1678,7 @@ func (s *Store) UpdateHardwareStats(deviceID string, stats HardwareStats) (Devic
 // so the user can decide which to keep.
 func (s *Store) checkDuplicateFingerprints(fingerprint, currentDeviceID string) {
 	rows, err := s.db.Query(
-		"SELECT id, last_seen_at FROM devices WHERE hardware_fingerprint = ? AND hardware_fingerprint != '' AND id != ? ORDER BY last_seen_at DESC",
+		"SELECT id FROM devices WHERE hardware_fingerprint = ? AND hardware_fingerprint != '' AND id != ? ORDER BY last_seen_at DESC",
 		fingerprint, currentDeviceID,
 	)
 	if err != nil {
@@ -1679,11 +1688,14 @@ func (s *Store) checkDuplicateFingerprints(fingerprint, currentDeviceID string) 
 	now := timeText(time.Now().UTC())
 	for rows.Next() {
 		var dupID string
-		var lastSeen time.Time
-		if err := rows.Scan(&dupID, &lastSeen); err != nil {
+		// last_seen_at is TEXT. Scanning it into a time.Time failed on every
+		// row and the error was discarded, so this loop never marked anything:
+		// duplicate detection was dead code. The timestamp is not needed here.
+		if err := rows.Scan(&dupID); err != nil {
 			continue
 		}
-		// Mark the older device as duplicate.
+		// Every other device sharing the fingerprint is flagged; the one that
+		// just reported keeps its own status and the user decides which to keep.
 		_, _ = s.db.Exec(
 			"UPDATE devices SET status = 'duplicate', last_error = ?, last_error_at = ?, updated_at = ? WHERE id = ?",
 			"Duplicate fingerprint detected — this device shares hardware with "+currentDeviceID,
@@ -1882,7 +1894,10 @@ func (s *Store) GetDownsampledRange(deviceID, resolution string, from, to time.T
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	rows, err := s.db.Query(
-		"SELECT id, device_id, timestamp, resolution, cpu_avg, cpu_min, cpu_max, mem_avg, mem_min, mem_max, net_rx_avg, net_tx_avg, temp_avg, temp_max, power_avg, sample_count FROM telemetry_downsampled WHERE device_id = ? AND resolution = ? AND timestamp >= ? AND timestamp <= ? ORDER BY timestamp ASC LIMIT ?",
+		"SELECT id, device_id, timestamp, resolution, cpu_avg, cpu_min, cpu_max, mem_avg, mem_min, mem_max, net_rx_avg, net_tx_avg, temp_avg, temp_max, power_avg, sample_count FROM ("+
+			"SELECT id, device_id, timestamp, resolution, cpu_avg, cpu_min, cpu_max, mem_avg, mem_min, mem_max, net_rx_avg, net_tx_avg, temp_avg, temp_max, power_avg, sample_count"+
+			" FROM telemetry_downsampled WHERE device_id = ? AND resolution = ? AND timestamp >= ? AND timestamp <= ? ORDER BY timestamp DESC LIMIT ?"+
+			") ORDER BY timestamp ASC",
 		deviceID, resolution, timeText(from), timeText(to), maxTelemetryRows,
 	)
 	if err != nil {
@@ -2565,18 +2580,48 @@ func (s *Store) SetWorkspaceDirs(ownerID string, dirs []string) error {
 	return err
 }
 
-// DeleteDevice removes a device.
+// DeleteDevice removes a device and everything stored for it.
+//
+// The DSN never enables PRAGMA foreign_keys, so the ON DELETE CASCADE declared
+// on two tables never fires, and most device-scoped tables have no reference at
+// all. Deleting only the devices row used to leave the synced save files, their
+// attachment blobs, telemetry, audit reports and session history behind for
+// good: the dashboard said "deleted" while the data stayed on disk.
 func (s *Store) DeleteDevice(deviceID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// device_logs has no foreign key, so the lines are removed explicitly here
-	// rather than relying on cascade. Done inline because the locked helper in
-	// device_logs.go would deadlock on this same mutex.
-	if _, err := s.db.ExecContext(context.Background(), "DELETE FROM device_logs WHERE device_id = ?", deviceID); err != nil {
+
+	deviceTables := []string{
+		"files",
+		"commands",
+		"telemetry_raw",
+		"telemetry_downsampled",
+		"storage_daily",
+		"network_history",
+		"process_history",
+		"process_events",
+		"device_notes",
+		"device_attachments",
+		"security_audits",
+		"remote_sessions",
+		"device_logs",
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	_, err := s.db.Exec("DELETE FROM devices WHERE id = ?", deviceID)
-	return err
+	defer func() { _ = tx.Rollback() }()
+	for _, table := range deviceTables {
+		if _, err := tx.Exec("DELETE FROM "+table+" WHERE device_id = ?", deviceID); err != nil {
+			return fmt.Errorf("delete %s for device: %w", table, err)
+		}
+	}
+	// The server's own access/audit log is deliberately kept: it records what
+	// the server did, not what belonged to the device.
+	if _, err := tx.Exec("DELETE FROM devices WHERE id = ?", deviceID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func normalizeDeviceSettings(settings DeviceSettings) (DeviceSettings, string, error) {
@@ -3343,8 +3388,14 @@ func (s *Store) GetBestHistory(deviceID string, from, to time.Time) ([]Telemetry
 func (s *Store) GetTelemetryHistoryRaw(deviceID string, from, to time.Time) ([]map[string]any, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	// The cap keeps the newest slice of the window: ordering ascending and
+	// taking the first maxTelemetryRows made a long window silently end days
+	// before "now". The subquery takes the newest rows, the outer query restores
+	// the ascending order the callers expect.
 	rows, err := s.db.Query(
-		"SELECT id, payload, received_at FROM telemetry_raw WHERE device_id = ? AND received_at >= ? AND received_at <= ? ORDER BY id ASC LIMIT ?",
+		"SELECT id, payload, received_at FROM ("+
+			"SELECT id, payload, received_at FROM telemetry_raw WHERE device_id = ? AND received_at >= ? AND received_at <= ? ORDER BY id DESC LIMIT ?"+
+			") ORDER BY id ASC",
 		deviceID, timeText(from), timeText(to), maxTelemetryRows,
 	)
 	if err != nil {
@@ -3454,18 +3505,40 @@ func seriesRootDisk(parts []DiskPartition) *float64 {
 	return &pct
 }
 
+// countedNetRates sums the traffic of the interfaces that feed the totals.
+//
+// NetworkIface.Counted is the authority: the agent reports container and VM
+// plumbing so it can be seen, but summing it counts the same bytes once per
+// veth, once per bridge and again on docker0. Payloads stored before the flag
+// existed have no counted interface at all; for those the historical name
+// filter is the only approximation available.
+func countedNetRates(ifaces []NetworkIface) (rx, tx float64) {
+	anyCounted := false
+	for _, iface := range ifaces {
+		if iface.Counted {
+			anyCounted = true
+			break
+		}
+	}
+	for _, iface := range ifaces {
+		if anyCounted {
+			if !iface.Counted {
+				continue
+			}
+		} else if iface.Name == "lo" || iface.Name == "docker0" {
+			continue
+		}
+		rx += iface.RXRate
+		tx += iface.TXRate
+	}
+	return rx, tx
+}
+
 func seriesNetRates(ifaces []NetworkIface) (rx, tx *float64) {
 	if ifaces == nil {
 		return nil, nil
 	}
-	var rxSum, txSum float64
-	for _, iface := range ifaces {
-		if iface.Name == "lo" || iface.Name == "docker0" {
-			continue
-		}
-		rxSum += iface.RXRate
-		txSum += iface.TXRate
-	}
+	rxSum, txSum := countedNetRates(ifaces)
 	return &rxSum, &txSum
 }
 
@@ -3474,7 +3547,9 @@ func (s *Store) getTelemetrySeriesRaw(deviceID string, from, to time.Time) ([]Te
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	rows, err := s.db.QueryContext(context.Background(),
-		"SELECT payload, received_at FROM telemetry_raw WHERE device_id = ? AND received_at >= ? AND received_at <= ? ORDER BY id ASC LIMIT ?",
+		"SELECT payload, received_at FROM ("+
+			"SELECT id, payload, received_at FROM telemetry_raw WHERE device_id = ? AND received_at >= ? AND received_at <= ? ORDER BY id DESC LIMIT ?"+
+			") ORDER BY id ASC",
 		deviceID, timeText(from), timeText(to), maxTelemetryRows,
 	)
 	if err != nil {
@@ -3842,10 +3917,11 @@ func (s *Store) SaveSecurityAudit(deviceID, ownerID, reportJSON string) (string,
 
 	id := newID()
 	_, err := s.db.Exec(
-		`INSERT INTO security_audits (id, device_id, owner_id, hardening_index, total_warnings, total_suggestions, total_tests, tests_passed, lynis_version, os_info, kernel_version, report_json)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO security_audits (id, device_id, owner_id, hardening_index, total_warnings, total_suggestions, total_tests, tests_passed, lynis_version, os_info, kernel_version, report_json, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, deviceID, ownerID, report.HardeningIndex, report.TotalWarnings, report.TotalSuggestions,
 		report.TotalTests, report.TestsPassed, report.LynisVersion, report.OS, report.Kernel, reportJSON,
+		timeText(time.Now().UTC()),
 	)
 	if err != nil {
 		return "", fmt.Errorf("insert security audit: %w", err)
