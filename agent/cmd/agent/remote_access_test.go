@@ -4,7 +4,28 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"sync-win/agent/collectors"
 )
+
+// The contract says a remote session may target a login account, and that root
+// and the system accounts are excluded. Nothing enforced it: a request naming
+// root reached the helper and got a root shell. The agent now fails closed.
+func TestRemoteUserAllowlistExcludesRootAndSystemAccounts(t *testing.T) {
+	logins := []collectors.LoginUser{{Name: "alice", UID: 1000}, {Name: "bob", UID: 1001}}
+
+	if !remoteUserAllowedIn("alice", logins) || !remoteUserAllowedIn("bob", logins) {
+		t.Fatal("a listed login account was rejected")
+	}
+	for _, name := range []string{"root", "daemon", "nobody", "", "Alice"} {
+		if remoteUserAllowedIn(name, logins) {
+			t.Errorf("user %q was accepted as a session target", name)
+		}
+	}
+	if remoteUserAllowed("root") {
+		t.Error("root is accepted as a session target")
+	}
+}
 
 // The session list lives in the helper now, so the agent's count is whatever
 // the helper answers. No helper means no sessions, not an error: a device

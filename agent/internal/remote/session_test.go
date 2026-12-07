@@ -302,6 +302,66 @@ func TestResizeUnknownSessionIsAnError(t *testing.T) {
 	}
 }
 
+// The browser sends its first terminal size as soon as its socket opens, which
+// can beat the ssh spawn inside the helper. Resize used to dereference a nil
+// interface and panic the root helper, taking every other operator's terminal
+// with it. It must report "still attaching" instead.
+func TestResizeWhileAttachingDoesNotPanic(t *testing.T) {
+	host, term := testHost(t)
+	started := make(chan struct{})
+	gate := make(chan struct{})
+	host.startFn = func(ctx context.Context, spec SessionSpec, keyPath string) (sessionIO, error) {
+		close(started)
+		<-gate
+		return term, nil
+	}
+
+	opened := make(chan error, 1)
+	go func() { opened <- host.Open(spec()) }()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the session never reached the ssh spawn")
+	}
+
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("Resize panicked while the session was attaching: %v", r)
+			}
+		}()
+		if err := host.Resize(spec().Ticket, 200, 50); err == nil {
+			t.Fatal("resizing a session whose ssh is not up yet must be reported, not applied")
+		}
+	}()
+
+	close(gate)
+	if err := <-opened; err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	// Once attached, the same resize works.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if err := host.Resize(spec().Ticket, 200, 50); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the session never became resizable")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case size := <-term.resizes:
+		if size != [2]int{200, 50} {
+			t.Fatalf("resize = %v, want [200 50]", size)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the resize never reached the terminal")
+	}
+}
+
 // The shell inside the session must carry the marker the installer reads.
 func TestSSHEnvMarksRemoteSession(t *testing.T) {
 	env := sshEnv("ticket-abc")

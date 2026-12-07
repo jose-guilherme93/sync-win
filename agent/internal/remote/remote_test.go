@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,6 +100,43 @@ func TestInjectAndRevokeFile(t *testing.T) {
 	}
 	if !strings.Contains(string(got), "original test@old") {
 		t.Fatal("revoke removed an unrelated line")
+	}
+}
+
+// The helper handles every connection in its own goroutine. Two sessions
+// opened close together used to read the same authorized_keys, each append its
+// own line, and let the last rename win: the other session's key vanished and
+// its ssh died with no explanation.
+func TestConcurrentInjectsKeepEverySession(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "authorized_keys")
+	uid, gid := os.Getuid(), os.Getgid()
+	const sessions = 8
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < sessions; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			id := fmt.Sprintf("%016d", i+1)
+			line := fmt.Sprintf("ssh-ed25519 AAAA%d %s", i, marker(id))
+			if err := InjectFile(path, line, id, uid, gid); err != nil {
+				t.Errorf("inject %d: %v", i, err)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < sessions; i++ {
+		marker := fmt.Sprintf("syncwin:%016d", i+1)
+		if !strings.Contains(string(content), marker) {
+			t.Errorf("the key of session %s was lost:\n%s", marker, content)
+		}
 	}
 }
 
