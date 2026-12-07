@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -122,6 +124,16 @@ func (s *Server) handleRemoteAccessInfo(w http.ResponseWriter, r *http.Request, 
 	})
 }
 
+// The agent sends nothing on the control link, so a half-open socket (laptop
+// suspend, NAT rebind, a proxy dropping the idle mapping) produces no error on
+// either side until TCP keepalive, two hours later. Pinging is what turns that
+// into a normal disconnect the hub can act on and the agent can reconnect from.
+// Variables, not constants, so the test can shorten them.
+var (
+	tunnelPingInterval = 30 * time.Second
+	tunnelPingTimeout  = 10 * time.Second
+)
+
 // handleAgentTunnel is the agent's persistent outbound control link. The server
 // pushes "open a session" messages over it; payload never travels here.
 func (s *Server) handleAgentTunnel(w http.ResponseWriter, r *http.Request, deviceID string) {
@@ -141,6 +153,29 @@ func (s *Server) handleAgentTunnel(w http.ResponseWriter, r *http.Request, devic
 	link := tunnel.NewAgentLink(conn)
 	s.tunnelHub.RegisterAgent(deviceID, link)
 	defer s.tunnelHub.UnregisterAgent(deviceID, link)
+
+	go func() {
+		ticker := time.NewTicker(tunnelPingInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-ticker.C:
+				pingCtx, cancel := context.WithTimeout(context.Background(), tunnelPingTimeout)
+				err := conn.Ping(pingCtx)
+				cancel()
+				if err != nil {
+					// CloseNow, not Close: the peer is unresponsive by
+					// definition, and the graceful handshake waits seconds for
+					// a close frame that will never come.
+					log.Printf("tunnel ping failed for %s: %v", deviceID, err)
+					_ = conn.CloseNow()
+					return
+				}
+			}
+		}
+	}()
 
 	for {
 		if _, _, err := conn.Read(context.Background()); err != nil {
@@ -227,10 +262,17 @@ func (s *Server) handleTerminal(w http.ResponseWriter, r *http.Request, deviceID
 			n, err := agentConn.Read(buf)
 			if n > 0 {
 				if writeErr := conn.Write(r.Context(), websocket.MessageBinary, buf[:n]); writeErr != nil {
+					_ = conn.Close(websocket.StatusNormalClosure, "")
 					return
 				}
 			}
 			if err != nil {
+				// The shell exited or the agent went away. The browser's read
+				// loop below is parked on this same conn and would never notice:
+				// closing here is what ends the tab, the audit row and the
+				// hijacked connection. Without it a finished shell looked like
+				// a live terminal forever.
+				_ = conn.Close(websocket.StatusNormalClosure, "session ended")
 				return
 			}
 		}
