@@ -11,6 +11,29 @@ Versions are decided by release-please: it reads the Conventional Commits on
 version, and a breaking change increases the major version. Merging that pull
 request publishes the image and creates the tag.
 
+## [0.19.0](https://github.com/jose-guilherme93/sync-win/compare/v0.18.0...v0.19.0) (2026-12-07)
+
+
+### Features
+
+* **server:** serve release notes from the shipped changelog ([971ffc6](https://github.com/jose-guilherme93/sync-win/commit/971ffc61d4bc67984e94407215277af7026c2e3e))
+* **web:** add the What's new screen ([964139f](https://github.com/jose-guilherme93/sync-win/commit/964139fe7ed5d321a3d7ca445021958321097208))
+
+
+### Bug Fixes
+
+* **agent:** correct CPU, disk, save and route collection ([1c1f894](https://github.com/jose-guilherme93/sync-win/commit/1c1f894a376b92e18b4eefd11e1c627dd9acb7f0))
+* **agent:** make remote sessions safe to resize and start concurrently ([0c0d6b3](https://github.com/jose-guilherme93/sync-win/commit/0c0d6b33f093f1ccc144eee1a1ef41c8be62f124))
+* **installer:** keep operator choices through a detached install ([b691b3d](https://github.com/jose-guilherme93/sync-win/commit/b691b3dd4a295428507b58a3ba0435852237d120))
+* **release:** wait out a behind release branch instead of stopping ([051c6a1](https://github.com/jose-guilherme93/sync-win/commit/051c6a1aba49037d3ceef50b0d4cfd013888bc1b))
+* **release:** wait out a behind release branch instead of stopping ([51d0789](https://github.com/jose-guilherme93/sync-win/commit/51d0789194f6cf93d0b8a571592176f694945d60))
+* **server:** accept a docker result that arrives after the request TTL ([dd9b209](https://github.com/jose-guilherme93/sync-win/commit/dd9b209daf88131f5200e0e4c87d48bc543c9408))
+* **server:** answer the same for a missing device and another owner's device ([de916cd](https://github.com/jose-guilherme93/sync-win/commit/de916cd0e12983c3eaa7b2924a6a3149646ce1f7))
+* **server:** close finished terminals and detect dead tunnels ([3d1363c](https://github.com/jose-guilherme93/sync-win/commit/3d1363cbb6a8139f3d02f4314b8cd651a88879ca))
+* **server:** delete every row of a deleted device and keep the newest history ([ac179ec](https://github.com/jose-guilherme93/sync-win/commit/ac179ec732496f7820fa453601332dd6fabe5b10))
+* **server:** keep the device token out of the legacy user unit ([5b8f0a4](https://github.com/jose-guilherme93/sync-win/commit/5b8f0a478369e284c634ad1f7c9785f26f7aff17))
+* **web:** correct byte units, log splitting and measured zeros ([e784afa](https://github.com/jose-guilherme93/sync-win/commit/e784afaa4e93c361c108de731cf599439b6fc030))
+
 ## [0.18.0](https://github.com/jose-guilherme93/sync-win/compare/v0.17.2...v0.18.0) (2026-11-16)
 
 
